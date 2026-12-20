@@ -98,6 +98,7 @@ Only genuine screenshots captured from the real running application are included
 | ![WarmthGrid AI mobile landing page](docs/screenshots/landing-page-mobile.png) | ![WarmthGrid AI sign-in page](docs/screenshots/login-page.png) |
 
 *(Additional screenshots to capture manually after signing in:)*
+
 - <!-- Placeholder: Desktop Landing page screenshot --> **Desktop Landing Page** — *Manual capture pending*
 - <!-- Placeholder: Admin dashboard screenshot --> **Admin Dashboard** — *Manual capture pending (requires Admin sign-in)*
 - <!-- Placeholder: Collection-centre management screenshot --> **Collection-Centre Management** — *Manual capture pending (requires Admin sign-in)*
@@ -112,6 +113,7 @@ Only genuine screenshots captured from the real running application are included
 ## 10. Local Installation, Environment & Commands
 
 ### Prerequisites
+
 - Node.js compatible with Vite 8 and `package-lock.json`
 - npm
 - A Git-ignored `amplify_outputs.json` generated from your own AWS Amplify Gen 2 backend (never commit credentials or place AWS keys in `VITE_*` variables)
@@ -137,9 +139,11 @@ npm.cmd audit --omit=dev                     # Production dependency vulnerabili
 ```
 
 ### Optional Development-Only Local Demo Mode
+
 On the Vite dev server only (`import.meta.env.DEV`), Local Demo Mode previews UI flows using browser-local sample data without calling AWS. Demo fixtures are excluded from production builds (`dist/`).
 
 ### Provisioning the First Admin Account
+
 Public signup creates `Donors` only. An authorized AWS operator can add an existing Cognito user to the existing `Admins` group:
 
 ```powershell
@@ -161,6 +165,7 @@ The user must sign out and sign back in to refresh Cognito group claims.
 ## 12. AI Tools Disclosure
 
 AI-assisted development tools were used during planning, implementation review, debugging, test authoring, and documentation drafting, with all changes verified through TypeScript checks, ESLint, automated tests, live AWS configuration inspection, and manual testing where noted:
+
 - **Antigravity** (agentic IDE assistant) — code inspection, targeted fixes, regression test authoring, Amplify Hosting deployment automation, security scanning, and documentation drafting.
 - **ChatGPT** — architectural planning, prompt formulation, and hackathon preparation support.
 
@@ -183,6 +188,7 @@ No AI model is called at runtime inside WarmthGrid AI's application backend; Sma
 ## 14. Credits & Licences
 
 - Built by **Shivashankara B** ([shivashankarb2006](https://github.com/shivashankarb2006)) for **WeMakeDevs Winter Hacks 2026**.
+- **Demo video and presentation collaborator:** **Sheik Ahmed** ([Ahmed-coder874](https://github.com/Ahmed-coder874)) — demo video production and presentation support. Contact: [sheikahmedmuzammil@gmail.com](mailto:sheikahmedmuzammil@gmail.com).
 - Built with open-source libraries including React, TypeScript, Vite, Tailwind CSS, React Router, Lucide React, and AWS Amplify (each governed by its respective upstream license).
 - **Repository License:** No `LICENSE` file is currently included in this repository (default copyright / all rights reserved applies until the repository owner adds an explicit license such as MIT).
 
