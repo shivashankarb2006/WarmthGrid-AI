@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Eye, EyeOff } from 'lucide-react'
 import { useAuth } from '../app/useAuth'
 import { MfaChallengePanel } from '../components/auth/MfaChallengePanel'
 import {
@@ -49,6 +50,7 @@ export function AuthPage() {
   )
   const [phoneNumber, setPhoneNumber] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
@@ -67,6 +69,7 @@ export function AuthPage() {
     void Promise.resolve().then(() => {
       if (!active) return
       setSubMode(null)
+      setShowPassword(false)
       setError('')
       setMessage('')
     })
@@ -83,6 +86,7 @@ export function AuthPage() {
   }, [loading, user, switchingAccount, fromPathname, navigate])
 
   const changeMode = (nextMode: AuthMode) => {
+    setShowPassword(false)
     setError('')
     setMessage('')
     clearSessionNotice()
@@ -113,6 +117,7 @@ export function AuthPage() {
       const result = await signInUser(email, password)
       if (result.status === 'CHALLENGE_REQUIRED') {
         setPassword('')
+        setShowPassword(false)
         if (result.challenge.step === 'CONFIRM_SIGN_UP') {
           const normalized = email.trim().toLowerCase()
           sessionStorage.setItem('warmthgrid_registration_email', normalized)
@@ -127,6 +132,7 @@ export function AuthPage() {
         }
         return
       }
+      setShowPassword(false)
       const destination = resolvePostAuthDestination(
         fromPathname,
         result.user.groups,
@@ -161,6 +167,7 @@ export function AuthPage() {
         }
         return
       }
+      setShowPassword(false)
       const destination = resolvePostAuthDestination(
         fromPathname,
         result.user.groups,
@@ -191,6 +198,7 @@ export function AuthPage() {
   const handleCancelMfa = () => {
     cancelSignInChallenge()
     setPassword('')
+    setShowPassword(false)
     setError('')
     setMessage('')
   }
@@ -326,6 +334,7 @@ export function AuthPage() {
       await signOutUser()
       setEmail('')
       setPassword('')
+      setShowPassword(false)
       setMessage('Signed out. Enter credentials for another account below.')
     } catch {
       setError('Could not confirm remote sign-out, but local session state was cleared.')
@@ -510,17 +519,33 @@ export function AuthPage() {
                   Forgot password?
                 </button>
               </div>
-              <input
-                id="login-password"
-                type="password"
-                required
-                autoComplete="current-password"
-                disabled={busy}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-forest-700"
-                placeholder="Enter your password"
-              />
+              <div className="relative">
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  disabled={busy}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-4 py-3 pr-12 outline-none focus:border-forest-700"
+                  placeholder="Enter your password"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  className="absolute inset-y-px right-px flex w-11 items-center justify-center rounded-r-[7px] text-ink-muted transition-colors hover:bg-forest-50 hover:text-forest-700 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-forest-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-5 w-5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
 
             <button
