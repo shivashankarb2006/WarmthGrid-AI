@@ -314,8 +314,8 @@ test('generated AppSync auth VTL enforces protected field rules while preserving
   }
 })
 
-test('applyRestrictedFilterGuards prepends all 34 filter guards and 5 immutable state/ownership mutation guards', () => {
-  assert.equal(synth.attachedGuards.length, 39)
+test('applyRestrictedFilterGuards prepends all 34 filter guards and 6 immutable state/ownership mutation guards', () => {
+  assert.equal(synth.attachedGuards.length, 40)
 
   const expectedFilterGuardIds = [
     'CollectionCentreFilterGuardFn',
@@ -361,7 +361,7 @@ test('applyRestrictedFilterGuards prepends all 34 filter guards and 5 immutable 
       policyId: 'AllocationOwnershipMutationGuardFn',
       typeName: 'Mutation',
       fieldName: 'updateAllocation',
-      blockedFields: ['shelterCoordinatorUserId', 'approvedByUserId', 'deliveryId'],
+      blockedFields: ['shelterCoordinatorUserId', 'approvedByUserId', 'deliveryId', 'status'],
     },
     {
       policyId: 'DeliveryOwnershipMutationGuardFn',
@@ -373,7 +373,13 @@ test('applyRestrictedFilterGuards prepends all 34 filter guards and 5 immutable 
       policyId: 'VolunteerStateMutationGuardFn',
       typeName: 'Mutation',
       fieldName: 'updateVolunteer',
-      blockedFields: ['availability', 'activeDeliveryId', 'completedDeliveries', 'vehicleType', 'maxUnitsCapacity'],
+      blockedFields: ['userId', 'availability', 'activeDeliveryId', 'completedDeliveries', 'vehicleType', 'maxUnitsCapacity'],
+    },
+    {
+      policyId: 'DonationStateMutationGuardFn',
+      typeName: 'Mutation',
+      fieldName: 'updateDonation',
+      blockedFields: ['donorUserId', 'quantityTotal', 'quantityAvailable', 'status', 'centreId', 'category'],
     },
   ]
 

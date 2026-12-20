@@ -22,7 +22,7 @@
 - **Frontend:** React 19, TypeScript 6, Vite 8, Tailwind CSS 4, React Router 7, Lucide React
 - **Backend & Infrastructure:** AWS Amplify Gen 2, AWS AppSync GraphQL, Amazon Cognito User Pools, AWS Lambda (`nodejs22.x`), Amazon DynamoDB (`PAY_PER_REQUEST`)
 - **Hosting:** AWS Amplify Hosting (static SPA, `ap-south-1`, SPA fallback rewrites + HTTP security headers)
-- **Testing & Quality:** Node.js test runner (`80/80` tests, incl. 18 mocked/pure MFA tests), ESLint 10, TypeScript strict checking
+- **Testing & Quality:** Node.js test runner (`84/84` tests, incl. 18 mocked/pure MFA tests & 4 finalization regressions), ESLint 10, TypeScript strict checking
 
 ## AI Tools Disclosure
 
@@ -34,8 +34,8 @@
 
 Publicly deployed and technically tested:
 - AWS Amplify Gen 2 backend deployed (`13/13` DynamoDB tables `ACTIVE`, `10/10` application Lambdas deployed, `34` AppSync Lambda data sources, `4` Cognito groups).
-- Public frontend live at `https://main.d1mulxif115bss.amplifyapp.com` (job `3`, verified HTTP `200` on desktop/mobile SPA routes + security headers).
-- Frontend/backend TypeScript, ESLint, `80/80` automated tests, production build, and `npm audit --omit=dev` (`0` vulnerabilities) all PASS.
+- Public frontend live at `https://main.d1mulxif115bss.amplifyapp.com` (job `4`, verified HTTP `200` + security headers; `getMyAssignedDeliveryManifest` modal & responsive header fixes deployed).
+- Frontend/backend TypeScript, ESLint, `84/84` automated tests, production build, and `npm audit --omit=dev` (`0` vulnerabilities) all PASS.
 - Cognito MFA frontend (`EMAIL` / `SMS` / selection / setup / masked OTP / 60s cooldown / phone verification / MFA preferences) deployed safely; server-side MFA remains `OFF` pending SES/SMS prerequisites and India DLT compliance.
 - Authenticated **Donor** flow manually verified; **Admin** collection-centre creation manually verified.
 - **Volunteer** and **Shelter Coordinator** live authenticated browser journeys remain untested (`0` Cognito accounts currently assigned to those groups).

@@ -198,7 +198,7 @@ export function NotificationBell() {
         {unreadCount > 0 ? (
           <span
             aria-hidden="true"
-            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white"
+            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-700 px-1 text-[10px] font-bold text-white"
           >
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
@@ -209,7 +209,7 @@ export function NotificationBell() {
         <div
           role="dialog"
           aria-label="Recent notifications"
-          className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border-warm bg-surface shadow-xl sm:w-96"
+          className="fixed top-16 right-4 left-4 z-50 w-auto overflow-hidden rounded-2xl border border-border-warm bg-surface shadow-xl sm:absolute sm:top-auto sm:left-auto sm:right-0 sm:mt-2 sm:w-96"
         >
           <div className="flex items-center justify-between gap-2 border-b border-border-warm px-4 py-3">
             <div>

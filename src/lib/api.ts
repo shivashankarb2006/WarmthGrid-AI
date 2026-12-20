@@ -375,6 +375,28 @@ export async function setOperationalVolunteerAvailability(input: {
   return data
 }
 
+export async function getMyAssignedDeliveryManifest(deliveryId: string) {
+  const { data, errors } = await client.queries.getMyAssignedDeliveryManifest({ deliveryId })
+  throwApiErrors(errors)
+  if (!data) throw new Error('Delivery manifest could not be loaded.')
+  return data
+}
+
+export async function reassignShelterCoordinator(input: {
+  shelterId: string
+  newCoordinatorUserId?: string | null
+  forceTakeover?: boolean
+}) {
+  const { data, errors } = await client.mutations.reassignShelterCoordinator({
+    shelterId: input.shelterId,
+    newCoordinatorUserId: input.newCoordinatorUserId ?? undefined,
+    forceTakeover: input.forceTakeover,
+  })
+  throwApiErrors(errors)
+  if (!data?.success) throw new Error(data?.message || 'Coordinator reassignment failed.')
+  return data
+}
+
 export async function listOperationalActivity(input: {
   type?: 'donation' | 'request' | 'allocation' | 'delivery'
   limit?: number
@@ -586,7 +608,7 @@ export async function replySupportRequest(input: {
 export async function adminUpdateSupportStatus(input: {
   ticketId: string
   status: SupportStatusValue
-  assignedAdminUserId?: string
+  assignedAdminUserId?: string | null
 }) {
   const { data, errors } = await client.mutations.adminUpdateSupportStatus(input)
   throwApiErrors(errors)

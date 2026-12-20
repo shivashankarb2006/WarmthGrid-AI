@@ -121,15 +121,17 @@ export function OperationalAnalyticsPanel() {
     const inventory = byKey.get('Donation inventory')?.value as Awaited<ReturnType<typeof listAllOperationalDonations>> | null
     if (inventory) {
       setInventoryLoaded(true)
-      const totalUnits = inventory.reduce((sum, row) => sum + row.quantityTotal, 0)
-      const availableUnits = inventory.reduce((sum, row) => sum + row.quantityAvailable, 0)
+      const activeInventory = inventory.filter((row) => row.status !== 'cancelled')
+      const cancelledCount = inventory.length - activeInventory.length
+      const totalUnits = activeInventory.reduce((sum, row) => sum + row.quantityTotal, 0)
+      const availableUnits = activeInventory.reduce((sum, row) => sum + row.quantityAvailable, 0)
       nextMetrics.push(
-        { label: 'Donation Batches', value: formatNumber(inventory.length), detail: 'Persisted AWS donation records', tone: 'forest', icon: HeartHandshake },
-        { label: 'Units Donated', value: formatNumber(totalUnits), detail: 'Current cumulative batch total', tone: 'forest', icon: PackageCheck },
+        { label: 'Donation Batches', value: formatNumber(activeInventory.length), detail: cancelledCount > 0 ? `Active batches (${cancelledCount} cancelled excluded)` : 'Active AWS donation records', tone: 'forest', icon: HeartHandshake },
+        { label: 'Units Donated', value: formatNumber(totalUnits), detail: 'Excludes cancelled batches', tone: 'forest', icon: PackageCheck },
         { label: 'Units Available', value: formatNumber(availableUnits), detail: 'Unallocated stock on hand', tone: 'teal', icon: PackageCheck },
       )
       const categories = new Map<string, number>()
-      for (const row of inventory) {
+      for (const row of activeInventory) {
         categories.set(row.category, (categories.get(row.category) ?? 0) + row.quantityTotal)
       }
       setCategorySlices(

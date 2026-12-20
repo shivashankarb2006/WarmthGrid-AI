@@ -111,8 +111,8 @@ export function MfaChallengePanel({
 
   const handleResend = async () => {
     if (busy || cooldown > 0 || !supportsResend) return
-    setCooldown(MFA_RESEND_COOLDOWN_SECONDS)
     await onResendCode()
+    setCooldown(MFA_RESEND_COOLDOWN_SECONDS)
   }
 
   return (

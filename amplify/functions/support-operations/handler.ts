@@ -4,7 +4,6 @@ import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
-  UpdateCommand,
 } from '@aws-sdk/lib-dynamodb'
 import { buildActivityLogItem } from '../shared/auditLog.js'
 import {
@@ -27,7 +26,7 @@ import {
   resolveAppSyncFieldName,
   type AppSyncIdentity,
 } from '../shared/identity.js'
-import { buildNotificationItem } from '../shared/notifications.js'
+import { tryWriteNotification, type NotificationEmailStatus } from '../shared/notifications.js'
 
 export const VALID_SUPPORT_CATEGORIES = [
   'general',
@@ -156,6 +155,12 @@ function getCallerDisplayInfo(identity?: AppSyncIdentity) {
   return { email, name }
 }
 
+function toSchemaEmailStatus(
+  status: 'sent' | 'skipped_unconfigured' | 'skipped_duplicate' | 'failed',
+): NotificationEmailStatus {
+  return status === 'skipped_duplicate' ? 'not_applicable' : status
+}
+
 async function handleCreateSupportRequest(
   args: {
     category: string
@@ -237,7 +242,7 @@ async function handleCreateSupportRequest(
         Item: buildActivityLogItem({
           type: 'request',
           title: `Support request opened (${category})`,
-          detail: `A support conversation was opened: ${subject.slice(0, 80)}`,
+          detail: 'A support conversation was opened.',
           actorUserId: callerSub,
           relatedEntityId: ticketId,
           nowIso,
@@ -257,26 +262,6 @@ async function handleCreateSupportRequest(
           ticketId,
           createdAt: nowIso,
         } as unknown as SupportTicketRecord,
-        ConditionExpression: 'attribute_not_exists(id)',
-      },
-    })
-  }
-
-  if (notificationTable) {
-    txItems.push({
-      Put: {
-        TableName: notificationTable,
-        Item: buildNotificationItem({
-          recipientUserId: callerSub,
-          type: 'support_submitted',
-          title: 'Support request submitted',
-          message: `We received "${subject}". You can track replies in Support & Messages.`,
-          linkPath: '/support',
-          dedupeKey: `support-created-${ticketId}`,
-          relatedEntityId: ticketId,
-          emailStatus: 'skipped_unconfigured',
-          nowIso,
-        }) as unknown as SupportTicketRecord,
         ConditionExpression: 'attribute_not_exists(id)',
       },
     })
@@ -306,11 +291,30 @@ async function handleCreateSupportRequest(
         emailTransport,
       )
     : { status: 'skipped_unconfigured' as const }
+  const emailStatus = toSchemaEmailStatus(emailResult.status)
+
+  if (notificationTable) {
+    await tryWriteNotification(
+      ddb,
+      {
+        recipientUserId: callerSub,
+        type: 'support_submitted',
+        title: 'Support request submitted',
+        message: `We received "${subject}". You can track replies in Support & Messages.`,
+        linkPath: '/support',
+        dedupeKey: `support-created-${ticketId}`,
+        relatedEntityId: ticketId,
+        emailStatus,
+        nowIso,
+      },
+      notificationTable,
+    )
+  }
 
   return {
     ticket: projectTicket(ticket),
     message: projectMessage(initialMessage),
-    emailStatus: emailResult.status,
+    emailStatus,
   }
 }
 
@@ -352,7 +356,7 @@ async function handleListSupportRequests(
         operation: 'listMySupportRequests',
         indexName: 'byRequester',
         partitionKey: 'requesterUserId',
-        partitionValue: callerSub,
+        partitionValue: `${callerSub}|${statusFilter ?? '*'}|${categoryFilter ?? '*'}`,
       }
   const cursor = parseBoundCursor(args.nextToken, scope)
 
@@ -481,6 +485,44 @@ async function handleReplySupportRequest(
     createdAt: nowIso,
   }
 
+  const replyConditionExpr = isAdmin
+    ? 'attribute_exists(id) AND messageCount = :expectedCount'
+    : 'attribute_exists(id) AND messageCount = :expectedCount AND #status <> :closed'
+
+  const txItems: Array<Record<string, unknown>> = [
+    {
+      Put: {
+        TableName: messageTable,
+        Item: reply,
+        ConditionExpression: 'attribute_not_exists(id)',
+      },
+    },
+    {
+      Update: {
+        TableName: ticketTable,
+        Key: { id: ticketId },
+        UpdateExpression:
+          'SET #status = :nextStatus, messageCount = messageCount + :one, lastMessageAt = :now, updatedAt = :now',
+        ConditionExpression: replyConditionExpr,
+        ExpressionAttributeNames: { '#status': 'status' },
+        ExpressionAttributeValues: {
+          ':nextStatus': nextStatus,
+          ':one': 1,
+          ':expectedCount': ticket.messageCount,
+          ':now': nowIso,
+          ...(isAdmin ? {} : { ':closed': 'Closed' }),
+        },
+      },
+    },
+  ]
+
+  await executeTransactChunks(
+    ddb,
+    txItems as never,
+    25,
+    'This reply could not be saved because the conversation updated concurrently or this message was already submitted.',
+  )
+
   const emailResult =
     isAdmin && ticket.requesterEmail
       ? await sendNotificationEmail(
@@ -498,59 +540,25 @@ async function handleReplySupportRequest(
           emailTransport,
         )
       : { status: 'skipped_unconfigured' as const }
-
-  const txItems: Array<Record<string, unknown>> = [
-    {
-      Put: {
-        TableName: messageTable,
-        Item: reply,
-        ConditionExpression: 'attribute_not_exists(id)',
-      },
-    },
-    {
-      Update: {
-        TableName: ticketTable,
-        Key: { id: ticketId },
-        UpdateExpression:
-          'SET #status = :nextStatus, messageCount = messageCount + :one, lastMessageAt = :now, updatedAt = :now',
-        ConditionExpression: 'attribute_exists(id) AND messageCount = :expectedCount',
-        ExpressionAttributeNames: { '#status': 'status' },
-        ExpressionAttributeValues: {
-          ':nextStatus': nextStatus,
-          ':one': 1,
-          ':expectedCount': ticket.messageCount,
-          ':now': nowIso,
-        },
-      },
-    },
-  ]
+  const emailStatus = toSchemaEmailStatus(emailResult.status)
 
   if (isAdmin && notificationTable) {
-    txItems.push({
-      Put: {
-        TableName: notificationTable,
-        Item: buildNotificationItem({
-          recipientUserId: ticket.requesterUserId,
-          type: 'support_reply',
-          title: 'Admin replied to your support request',
-          message: `New reply on "${ticket.subject}". Open Support & Messages to respond.`,
-          linkPath: '/support',
-          dedupeKey: `notif-support-reply-${messageId}`,
-          relatedEntityId: ticketId,
-          emailStatus: emailResult.status === 'skipped_duplicate' ? 'not_applicable' : emailResult.status,
-          nowIso,
-        }),
-        ConditionExpression: 'attribute_not_exists(id)',
+    await tryWriteNotification(
+      ddb,
+      {
+        recipientUserId: ticket.requesterUserId,
+        type: 'support_reply',
+        title: 'Admin replied to your support request',
+        message: `New reply on "${ticket.subject}". Open Support & Messages to respond.`,
+        linkPath: '/support',
+        dedupeKey: `notif-support-reply-${messageId}`,
+        relatedEntityId: ticketId,
+        emailStatus,
+        nowIso,
       },
-    })
+      notificationTable,
+    )
   }
-
-  await executeTransactChunks(
-    ddb,
-    txItems as never,
-    25,
-    'This reply could not be saved because the conversation updated concurrently or this message was already submitted.',
-  )
 
   return {
     ticket: projectTicket({
@@ -561,7 +569,7 @@ async function handleReplySupportRequest(
       updatedAt: nowIso,
     }),
     message: projectMessage(reply),
-    emailStatus: emailResult.status,
+    emailStatus,
   }
 }
 
@@ -582,45 +590,53 @@ async function handleAdminUpdateSupportStatus(
 
   const ticketTable = getRequiredEnv('SUPPORT_TICKET_TABLE_NAME')
   const userTable = process.env.USER_TABLE_NAME?.trim()
-  const assignedAdmin = normalizeStoredSub(args.assignedAdminUserId)
+  const shouldClearAssignee =
+    Object.hasOwn(args, 'assignedAdminUserId') &&
+    (args.assignedAdminUserId === '' || args.assignedAdminUserId === null)
+  const assignedAdmin = shouldClearAssignee
+    ? undefined
+    : normalizeStoredSub(args.assignedAdminUserId)
   if (assignedAdmin && userTable) {
     await requireActiveUserWithRole(ddb, userTable, assignedAdmin, 'admin', 'assignedAdminUserId')
+  }
+
+  const existingRes = await ddb.send(new GetCommand({ TableName: ticketTable, Key: { id: ticketId } }))
+  const existing = existingRes.Item as SupportTicketRecord | undefined
+  if (!existing || existing.recordType !== 'ticket') {
+    throw new Error('Support request was not found.')
   }
 
   const nowIso = new Date().toISOString()
   const updateExpr = assignedAdmin
     ? 'SET #status = :status, assignedAdminUserId = :assignedAdmin, updatedAt = :now'
-    : 'SET #status = :status, updatedAt = :now'
-  const res = await ddb.send(
-    new UpdateCommand({
-      TableName: ticketTable,
-      Key: { id: ticketId },
-      UpdateExpression: updateExpr,
-      ConditionExpression: 'attribute_exists(id) AND recordType = :ticketType',
-      ExpressionAttributeNames: { '#status': 'status' },
-      ExpressionAttributeValues: {
-        ':status': nextStatus,
-        ':ticketType': 'ticket',
-        ':now': nowIso,
-        ...(assignedAdmin ? { ':assignedAdmin': assignedAdmin } : {}),
-      },
-      ReturnValues: 'ALL_NEW',
-    }),
-  )
-  const updated = res.Attributes as SupportTicketRecord | undefined
-  if (!updated) {
-    throw new Error('Support request was not found.')
-  }
-
+    : shouldClearAssignee
+      ? 'SET #status = :status, updatedAt = :now REMOVE assignedAdminUserId'
+      : 'SET #status = :status, updatedAt = :now'
   const activityTable = getRequiredEnv('ACTIVITY_LOG_TABLE_NAME')
+
   await executeTransactChunks(ddb, [
+    {
+      Update: {
+        TableName: ticketTable,
+        Key: { id: ticketId },
+        UpdateExpression: updateExpr,
+        ConditionExpression: 'attribute_exists(id) AND recordType = :ticketType',
+        ExpressionAttributeNames: { '#status': 'status' },
+        ExpressionAttributeValues: {
+          ':status': nextStatus,
+          ':ticketType': 'ticket',
+          ':now': nowIso,
+          ...(assignedAdmin ? { ':assignedAdmin': assignedAdmin } : {}),
+        },
+      },
+    },
     {
       Put: {
         TableName: activityTable,
         Item: buildActivityLogItem({
           type: 'request',
           title: `Support request status set to ${nextStatus}`,
-          detail: `Ticket ${ticketId} updated by administrator.`,
+          detail: 'Support ticket updated by administrator.',
           actorUserId: callerSub,
           relatedEntityId: ticketId,
           nowIso,
@@ -629,55 +645,67 @@ async function handleAdminUpdateSupportStatus(
     },
   ])
 
+  const updated: SupportTicketRecord = {
+    ...existing,
+    status: nextStatus as SupportStatus,
+    assignedAdminUserId: shouldClearAssignee
+      ? undefined
+      : (assignedAdmin ?? existing.assignedAdminUserId),
+    updatedAt: nowIso,
+  }
   return projectTicket(updated)
 }
 
-export const handler = async (
-  event: AppSyncEvent<Record<string, unknown>>,
+export function createSupportOperationsHandler(
   emailTransport?: EmailTransport | null,
-) => {
-  const fieldName = resolveAppSyncFieldName(event)
-  if (!fieldName) {
-    throw new Error('Invalid AppSync event: resolver fieldName is missing.')
-  }
-  const args = event?.arguments ?? {}
+) {
+  return async (event: AppSyncEvent<Record<string, unknown>>) => {
+    const fieldName = resolveAppSyncFieldName(event)
+    if (!fieldName) {
+      throw new Error('Invalid AppSync event: resolver fieldName is missing.')
+    }
+    const args = event?.arguments ?? {}
 
-  switch (fieldName) {
-    case 'createSupportRequest':
-      return handleCreateSupportRequest(
-        args as Parameters<typeof handleCreateSupportRequest>[0],
-        event.identity,
-        emailTransport,
-      )
-    case 'listMySupportRequests':
-      return handleListSupportRequests(
-        args as Parameters<typeof handleListSupportRequests>[0],
-        event.identity,
-        false,
-      )
-    case 'adminListSupportRequests':
-      return handleListSupportRequests(
-        args as Parameters<typeof handleListSupportRequests>[0],
-        event.identity,
-        true,
-      )
-    case 'getSupportConversation':
-      return handleGetSupportConversation(
-        args as Parameters<typeof handleGetSupportConversation>[0],
-        event.identity,
-      )
-    case 'replySupportRequest':
-      return handleReplySupportRequest(
-        args as Parameters<typeof handleReplySupportRequest>[0],
-        event.identity,
-        emailTransport,
-      )
-    case 'adminUpdateSupportStatus':
-      return handleAdminUpdateSupportStatus(
-        args as Parameters<typeof handleAdminUpdateSupportStatus>[0],
-        event.identity,
-      )
-    default:
-      throw new Error(`Unsupported operation: ${fieldName}`)
+    switch (fieldName) {
+      case 'createSupportRequest':
+        return handleCreateSupportRequest(
+          args as Parameters<typeof handleCreateSupportRequest>[0],
+          event.identity,
+          emailTransport,
+        )
+      case 'listMySupportRequests':
+        return handleListSupportRequests(
+          args as Parameters<typeof handleListSupportRequests>[0],
+          event.identity,
+          false,
+        )
+      case 'adminListSupportRequests':
+        return handleListSupportRequests(
+          args as Parameters<typeof handleListSupportRequests>[0],
+          event.identity,
+          true,
+        )
+      case 'getSupportConversation':
+        return handleGetSupportConversation(
+          args as Parameters<typeof handleGetSupportConversation>[0],
+          event.identity,
+        )
+      case 'replySupportRequest':
+        return handleReplySupportRequest(
+          args as Parameters<typeof handleReplySupportRequest>[0],
+          event.identity,
+          emailTransport,
+        )
+      case 'adminUpdateSupportStatus':
+        return handleAdminUpdateSupportStatus(
+          args as Parameters<typeof handleAdminUpdateSupportStatus>[0],
+          event.identity,
+        )
+      default:
+        throw new Error(`Unsupported operation: ${fieldName}`)
+    }
   }
 }
+
+// Never accept AWS Lambda's 2nd Context argument as an EmailTransport.
+export const handler = createSupportOperationsHandler(null)

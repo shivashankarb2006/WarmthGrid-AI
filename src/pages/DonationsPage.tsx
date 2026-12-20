@@ -233,6 +233,7 @@ export function DonationsPage() {
       )
       setInventoryRefreshKey((value) => value + 1)
       window.dispatchEvent(new Event('warmthgrid:refresh-centres'))
+      window.dispatchEvent(new Event('warmthgrid:refresh-notifications'))
       resetForm()
       setIsModalOpen(false)
       if (activeTabParam === 'register') {

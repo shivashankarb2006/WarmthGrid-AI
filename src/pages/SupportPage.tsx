@@ -183,6 +183,7 @@ export function SupportPage() {
       setBody('')
       setCategory('general')
       setIsNewOpen(false)
+      window.dispatchEvent(new Event('warmthgrid:refresh-notifications'))
       await loadTickets()
       setSelectedId(created.ticket.id)
     } catch (err) {

@@ -220,8 +220,9 @@ async function handleAssignVolunteer(
           Key: { id: volunteer.id },
           UpdateExpression:
             'SET availability = :onDelivery, activeDeliveryId = :delId, updatedAt = :now',
-          ConditionExpression:
-            'availability = :available AND vehicleType = :expectedVehicle AND maxUnitsCapacity >= :delQty AND (attribute_not_exists(activeDeliveryId) OR attribute_type(activeDeliveryId, :nullType))',
+          ConditionExpression: volunteerSub
+            ? 'availability = :available AND vehicleType = :expectedVehicle AND maxUnitsCapacity >= :delQty AND userId = :expectedVolSub AND (attribute_not_exists(activeDeliveryId) OR attribute_type(activeDeliveryId, :nullType))'
+            : 'availability = :available AND vehicleType = :expectedVehicle AND maxUnitsCapacity >= :delQty AND (attribute_not_exists(userId) OR attribute_type(userId, :nullType)) AND (attribute_not_exists(activeDeliveryId) OR attribute_type(activeDeliveryId, :nullType))',
           ExpressionAttributeValues: {
             ':onDelivery': 'on_delivery',
             ':available': 'available',
@@ -230,6 +231,7 @@ async function handleAssignVolunteer(
             ':nullType': 'NULL',
             ':delId': delivery.id,
             ':now': nowIso,
+            ...(volunteerSub ? { ':expectedVolSub': volunteerSub } : {}),
           },
         },
       },
@@ -437,10 +439,11 @@ async function handleCompleteDelivery(
         UpdateExpression:
           'SET capacityUsed = :used, #status = :status, updatedAt = :now',
         ConditionExpression:
-          'attribute_exists(id) AND capacityUsed = :expectedUsed AND capacityUsed >= :delQty',
+          'attribute_exists(id) AND capacityUsed = :expectedUsed AND capacityUsed >= :delQty AND capacityMax = :expectedMax',
         ExpressionAttributeNames: { '#status': 'status' },
         ExpressionAttributeValues: {
           ':expectedUsed': centre.capacityUsed,
+          ':expectedMax': centre.capacityMax,
           ':delQty': delivery.quantity,
           ':used': nextUsed,
           ':status': nextStatus,

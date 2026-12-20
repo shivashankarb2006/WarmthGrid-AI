@@ -548,7 +548,7 @@ async function handleReassignShelterCoordinator(
     const releasedVersion = lockedVersion + 1
     const releaseNow = new Date().toISOString()
     const actionSummary = nextCoordinatorSub
-      ? `Assigned coordinator ${nextCoordinatorSub} to ${shelter.name}`
+      ? `Assigned coordinator to ${shelter.name}`
       : `Unassigned coordinator from ${shelter.name}`
 
     const releaseValues: Record<string, unknown> = {

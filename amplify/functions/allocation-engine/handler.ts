@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb'
 import {
@@ -347,6 +347,16 @@ async function handleStageAllocation(
   if (!donation || !request) {
     throw new Error('Donation batch or shelter request was not found.')
   }
+  const donationStatus = (donation as DonationRecord & { status?: string }).status
+  if (
+    donationStatus &&
+    donationStatus !== 'available' &&
+    donationStatus !== 'allocated'
+  ) {
+    throw new Error(
+      `Donation batch cannot be allocated while its status is "${donationStatus}".`,
+    )
+  }
   if (donation.category !== request.category) {
     throw new Error(
       `Category mismatch: donation is ${donation.category} but request asks for ${request.category}.`,
@@ -407,8 +417,10 @@ async function handleStageAllocation(
   const scored = scoreAllocationPair(request, donation, shelter, centre)
   const allocationId = `rec-${request.id}-${donation.id}`
   const deliveryId = `del-${randomUUID()}`
-  const trackingCode = `WG-${Math.floor(1000 + Math.random() * 9000)}-${randomUUID().slice(0, 4).toUpperCase()}`
+  const trackingCode = `WG-${randomInt(1000, 10000)}-${randomUUID().slice(0, 4).toUpperCase()}`
   const { nowIso, updatedAtLabel } = createDeliveryTimestamp()
+  const nextAvailable = donation.quantityAvailable - requestedUnits
+  const nextDonationStatus = nextAvailable === 0 ? 'depleted' : 'allocated'
   const nextFulfilled = request.quantityFulfilled + requestedUnits
   const nextUrgency =
     nextFulfilled >= request.quantityRequested ? 'fulfilled' : request.urgency
@@ -421,10 +433,15 @@ async function handleStageAllocation(
           TableName: donationTable,
           Key: { id: donation.id },
           UpdateExpression:
-            'SET quantityAvailable = quantityAvailable - :units, updatedAt = :now',
-          ConditionExpression: 'quantityAvailable >= :units',
+            'SET quantityAvailable = quantityAvailable - :units, #status = :nextDonationStatus, updatedAt = :now',
+          ConditionExpression:
+            'attribute_exists(id) AND quantityAvailable >= :units AND (attribute_not_exists(#status) OR #status IN (:statusAvailable, :statusAllocated))',
+          ExpressionAttributeNames: { '#status': 'status' },
           ExpressionAttributeValues: {
             ':units': requestedUnits,
+            ':nextDonationStatus': nextDonationStatus,
+            ':statusAvailable': 'available',
+            ':statusAllocated': 'allocated',
             ':now': nowIso,
           },
         },

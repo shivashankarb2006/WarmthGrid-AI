@@ -9,7 +9,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   secondary:
     'bg-teal-600 text-white hover:bg-teal-700 active:bg-teal-700 shadow-xs border border-transparent',
   amber:
-    'bg-amber-500 text-white hover:bg-amber-600 active:bg-amber-700 shadow-xs border border-transparent',
+    'bg-amber-700 text-white hover:bg-amber-800 active:bg-amber-900 shadow-xs border border-transparent',
   outline:
     'bg-surface text-ink border border-border-warm hover:bg-surface-muted hover:border-forest-200',
   ghost:

@@ -30,6 +30,10 @@ interface DonationRow {
   sizeSummary?: string
   centreId: string
   dropoffDetails?: string | null
+  notes?: string | null
+  cancelledAt?: string | null
+  cancellationReason?: string | null
+  isOwn?: boolean
   status: DonationStatusValue
   loggedAt: string
 }
@@ -48,6 +52,7 @@ function deriveStatus(
   quantityAvailable: number,
   quantityTotal: number,
 ): DonationStatusValue {
+  if (rawStatus === 'available' && quantityAvailable <= 0) return 'depleted'
   if (
     rawStatus === 'registered' ||
     rawStatus === 'inspected' ||
@@ -88,12 +93,18 @@ export function OperationalDonationInventory({
     user?.groups.some((group) => ['Admins', 'ShelterCoordinators'].includes(group)) ??
     false
   const isDonor = (user?.groups.includes('Donors') ?? false) && !isAdmin
+  const isDualDonorAndCoordinator = isDonor && isOperationalRole
+  const [scopeMode, setScopeMode] = useState<'operational' | 'own'>(
+    isOperationalRole ? 'operational' : 'own',
+  )
+  const useOperationalView = isOperationalRole && (!isDualDonorAndCoordinator || scopeMode === 'operational')
   const requestSequence = useRef(0)
 
   const [rows, setRows] = useState<DonationRow[]>([])
   const [centreNames, setCentreNames] = useState(new Map<string, string>())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [centresWarning, setCentresWarning] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -114,7 +125,7 @@ export function OperationalDonationInventory({
     try {
       const [centresOutcome, donationsOutcome] = await Promise.allSettled([
         listOperationalCentres(),
-        isOperationalRole
+        useOperationalView
           ? listAllOperationalDonations({ onlyAvailable: false })
           : listMyDonations(),
       ])
@@ -149,7 +160,7 @@ export function OperationalDonationInventory({
         return
       }
 
-      if (isOperationalRole) {
+      if (useOperationalView) {
         const page = donationsOutcome.value as Awaited<
           ReturnType<typeof listAllOperationalDonations>
         >
@@ -167,6 +178,7 @@ export function OperationalDonationInventory({
               condition: item.condition,
               sizeSummary: item.sizeSummary,
               centreId: item.centreId,
+              isOwn: false,
               status: deriveStatus(
                 item.status,
                 item.quantityAvailable,
@@ -194,6 +206,10 @@ export function OperationalDonationInventory({
               sizeSummary: item.sizeSummary,
               centreId: item.centreId,
               dropoffDetails: item.dropoffDetails,
+              notes: item.notes,
+              cancelledAt: item.cancelledAt,
+              cancellationReason: item.cancellationReason,
+              isOwn: true,
               status: deriveStatus(
                 item.status,
                 item.quantityAvailable,
@@ -206,7 +222,7 @@ export function OperationalDonationInventory({
     } finally {
       if (sequence === requestSequence.current) setLoading(false)
     }
-  }, [isOperationalRole])
+  }, [useOperationalView])
 
   useEffect(() => {
     let active = true
@@ -240,15 +256,16 @@ export function OperationalDonationInventory({
     )
     if (!ok) return
     setMutating(true)
-    setError(null)
+    setActionError(null)
     setNotice(null)
     try {
       const res = await cancelMyDonation(row.id, 'Cancelled by donor')
       setNotice(res.message || 'Donation cancelled.')
       await refresh()
       window.dispatchEvent(new Event('warmthgrid:refresh-centres'))
+      window.dispatchEvent(new Event('warmthgrid:refresh-notifications'))
     } catch (err) {
-      setError(toUserFacingError(err, 'Could not cancel donation.'))
+      setActionError(toUserFacingError(err, 'Could not cancel donation.'))
     } finally {
       setMutating(false)
     }
@@ -260,6 +277,7 @@ export function OperationalDonationInventory({
     setMutationError(null)
     setMutating(true)
     try {
+      const updatedToCancelled = nextStatus === 'cancelled'
       const res = await adminUpdateDonationStatus({
         donationId: statusTarget.id,
         status: nextStatus,
@@ -269,6 +287,10 @@ export function OperationalDonationInventory({
       setStatusTarget(null)
       setStatusNotes('')
       await refresh()
+      if (updatedToCancelled) {
+        window.dispatchEvent(new Event('warmthgrid:refresh-centres'))
+      }
+      window.dispatchEvent(new Event('warmthgrid:refresh-notifications'))
     } catch (err) {
       setMutationError(
         toUserFacingError(err, 'Could not update donation status.'),
@@ -280,18 +302,18 @@ export function OperationalDonationInventory({
 
   const title =
     mode === 'history'
-      ? isOperationalRole
+      ? useOperationalView
         ? 'Donation History'
         : 'My Donation History'
       : mode === 'tracking'
-        ? isOperationalRole
+        ? useOperationalView
           ? 'Donation Status Tracking'
           : 'My Donation Tracking'
-        : isOperationalRole
+        : useOperationalView
           ? 'Operational Donation Inventory'
           : 'My Donation Records'
 
-  const subtitle = isOperationalRole
+  const subtitle = useOperationalView
     ? 'Authorized AWS inventory. Individual donor names are masked by the backend where required.'
     : 'Verified donations owned by your signed-in donor account.'
 
@@ -302,6 +324,26 @@ export function OperationalDonationInventory({
         subtitle={subtitle}
         action={
           <div className="flex flex-wrap items-center gap-2">
+            {isDualDonorAndCoordinator ? (
+              <div role="group" aria-label="Switch donation scope" className="inline-flex rounded-lg border border-border-warm bg-canvas p-0.5 text-xs">
+                <button
+                  type="button"
+                  aria-pressed={scopeMode === 'operational'}
+                  onClick={() => setScopeMode('operational')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${scopeMode === 'operational' ? 'bg-forest-700 text-white' : 'text-ink-muted hover:text-ink'}`}
+                >
+                  Operational
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={scopeMode === 'own'}
+                  onClick={() => setScopeMode('own')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${scopeMode === 'own' ? 'bg-forest-700 text-white' : 'text-ink-muted hover:text-ink'}`}
+                >
+                  My Donations
+                </button>
+              </div>
+            ) : null}
             <div className="relative">
               <Search
                 className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-ink-subtle"
@@ -355,6 +397,22 @@ export function OperationalDonationInventory({
           >
             {notice}
           </p>
+        ) : null}
+
+        {actionError ? (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800"
+          >
+            <span>{actionError}</span>
+            <button
+              type="button"
+              className="font-semibold underline"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
         ) : null}
 
         {centresWarning && !error ? (
@@ -466,6 +524,7 @@ export function OperationalDonationInventory({
                 {filtered.map((row) => {
                   const canCancel =
                     isDonor &&
+                    Boolean(row.isOwn) &&
                     row.status !== 'cancelled' &&
                     row.status !== 'allocated' &&
                     row.status !== 'depleted' &&
@@ -611,6 +670,31 @@ export function OperationalDonationInventory({
                   Drop-off Details
                 </dt>
                 <dd className="mt-0.5 text-ink-muted">{detailRow.dropoffDetails}</dd>
+              </div>
+            ) : null}
+            {detailRow.notes ? (
+              <div className="sm:col-span-2">
+                <dt className="text-xs font-semibold uppercase text-ink-subtle">
+                  Notes
+                </dt>
+                <dd className="mt-0.5 text-ink-muted">{detailRow.notes}</dd>
+              </div>
+            ) : null}
+            {detailRow.cancelledAt || detailRow.cancellationReason ? (
+              <div className="sm:col-span-2 rounded-xl border border-rose-200 bg-rose-50 p-3">
+                <dt className="text-xs font-semibold uppercase text-rose-800">
+                  Cancellation Details
+                </dt>
+                {detailRow.cancelledAt ? (
+                  <dd className="mt-0.5 text-xs text-rose-900">
+                    Cancelled at: {new Date(detailRow.cancelledAt).toLocaleString()}
+                  </dd>
+                ) : null}
+                {detailRow.cancellationReason ? (
+                  <dd className="mt-0.5 text-xs text-rose-900">
+                    Reason: {detailRow.cancellationReason}
+                  </dd>
+                ) : null}
               </div>
             ) : null}
           </dl>

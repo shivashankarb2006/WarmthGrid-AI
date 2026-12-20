@@ -33,7 +33,7 @@ flowchart TB
 
 - `src/app/` — `AuthContext` (session restoration, cross-tab sync, password reset, safe redirects), `WarmthGridContext` (operational centres & dev-only demo mode), `RoleApplicationsContext`, and `router.tsx` (lazy-loaded route chunks with `ProtectedRoute`, `RoleRoute`, and `AdminRoute`).
 - `src/pages/` — Landing, Auth (`/login`, `/register`, `/confirm`), role dashboards (`/dashboard`, `/admin`), Donor flows (`/donations`, `/request-access`, `/my-applications`), Coordinator flows (`/shelters`, `/inventory`), Volunteer/Delivery flows (`/volunteers`, `/deliveries`), Admin console (`/admin/applications`, `/admin/users`, `/admin/centres`, `/admin/activity`, `/admin/support`), Smart Allocation (`/allocation`), Analytics (`/analytics`), Support (`/support`), Notifications (`/notifications`), and Account/Profile (`/profile`, `/account`).
-- `src/components/` — Reusable UI primitives, `SidebarNav`, `ProfileDropdown`, `NotificationBell`, and AWS-powered operational panels (`OperationalDashboardPanel`, `OperationalAnalyticsPanel`, `OperationalDonationInventory`, `OperationalAllocationPanel`, `OperationalDeliveryPanel`).
+- `src/components/` — Reusable UI primitives, `SidebarNav`, `ProfileDropdown`, `NotificationBell` (viewport-safe mobile popover), and AWS-powered operational panels (`OperationalDashboardPanel`, `OperationalAnalyticsPanel`, `OperationalDonationInventory` with dual-role toggle, `OperationalAllocationPanel`, `OperationalDeliveryPanel` with assigned volunteer `View Manifest` modal wired to `getMyAssignedDeliveryManifest`).
 - `src/lib/api.ts` — Typed Amplify Data client using **explicit minimal `selectionSet` projections** on all 7 `client.models.*.list()` helpers so non-Admin roles never request Admin-only or cross-owner fields.
 - `src/lib/apiErrors.ts` — User-facing error translation preserving diagnostics in dev/console while presenting safe messages in the UI.
 - `vite.config.ts` — Manual Rolldown vendor chunk splitting (`vendor-react`, `vendor-amplify-core`, `vendor-icons`) plus route-level lazy loading.
@@ -100,9 +100,8 @@ Shared helpers in `amplify/functions/shared/` provide `resolveAppSyncFieldName` 
 ## Current Operational Snapshot
 
 Verified read-only on `2026-12-20`:
-- 13/13 DynamoDB tables `ACTIVE` (`PAY_PER_REQUEST`): `CollectionCentre: 1`, `RoleApplication: 2`, `User: 2`, remaining 10 tables currently `0` records (no synthetic seed records added).
-- 10/10 application Lambda functions deployed on `nodejs22.x`.
-- 34 AppSync `AWS_LAMBDA` data sources wired across 19 CloudFormation stacks.
-- Cognito User Pool: `ESSENTIALS` tier, `MfaConfiguration: OFF`, `EmailSendingAccount: COGNITO_DEFAULT`, `AccountRecoverySetting: 1:verified_email`, `DeletionProtection: INACTIVE`, `3` users (`2` confirmed with verified emails, `1` unconfirmed, `0` verified phone numbers).
+- 13/13 DynamoDB tables `ACTIVE` (`PAY_PER_REQUEST`, approximate `describe-table` `ItemCount`: `ActivityLog: 1`, `CollectionCentre: 1`, `Donation: 1`, `RoleApplication: 2`, `User: 3`, remaining 8 tables currently `0` records; no synthetic seed records added).
+- 10/10 application Lambda functions on `nodejs22.x` (`8` updated on `2026-12-20T10:22Z`); **40 AppSync VTL pipeline guards** (`34` filter + `6` immutable mutation input guards) wired across 19 CloudFormation stacks.
+- Cognito User Pool: `ESSENTIALS` tier, `MfaConfiguration: OFF`, `EmailSendingAccount: COGNITO_DEFAULT`, `AccountRecoverySetting: 1:verified_email`, `DeletionProtection: INACTIVE`, `4` users (`3` confirmed with verified emails, `1` unconfirmed, `1` unverified phone number; `Admins: 1`, `Donors: 3`, `Volunteers: 0`, `ShelterCoordinators: 0`).
 - SES (`ap-south-1`): sandbox (`ProductionAccessEnabled: false`, `EnforcementStatus: HEALTHY`, `200`/day quota, `1`/sec, `0` verified sender identities, `0` configuration sets, `BOUNCE`/`COMPLAINT` suppression enabled). SNS & End User Messaging SMS (`ap-south-1`): sandbox (`$1` monthly cap, `0` verified destination numbers, no Cognito SMS IAM role).
-- Static frontend live on AWS Amplify Hosting (`ap-south-1`, deployment job `3`, compatible with `MFA: OFF` and ready for `OPTIONAL` Email/SMS MFA once AWS prerequisites are approved).
+- Static frontend live on AWS Amplify Hosting (`ap-south-1`, deployment job `4`, compatible with `MFA: OFF` and ready for `OPTIONAL` Email/SMS MFA once AWS prerequisites are approved).

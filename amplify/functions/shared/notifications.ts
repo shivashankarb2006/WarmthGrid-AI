@@ -67,7 +67,14 @@ export function buildNotificationItem(
   const dedupeKey = input.dedupeKey?.trim() || undefined
   const id = dedupeKey ? deterministicNotificationId(dedupeKey) : `ntf-${randomUUID()}`
   const safeLink =
-    input.linkPath && input.linkPath.startsWith('/') && !input.linkPath.startsWith('//')
+    input.linkPath &&
+    input.linkPath.startsWith('/') &&
+    !input.linkPath.startsWith('//') &&
+    !input.linkPath.includes('\\') &&
+    ![...input.linkPath].some((ch) => {
+      const code = ch.charCodeAt(0)
+      return code < 32 || code === 127
+    })
       ? input.linkPath.slice(0, 200)
       : undefined
 
@@ -114,6 +121,8 @@ export async function tryWriteNotification(
     if (err instanceof Error && err.name === 'ConditionalCheckFailedException') {
       return false
     }
-    throw err
+    const errName = err instanceof Error ? err.name : 'UnknownError'
+    console.error(`[WarmthGrid notification] best-effort write skipped: ${errName}`)
+    return false
   }
 }

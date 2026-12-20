@@ -99,6 +99,16 @@ export function AdminCentresPage() {
       return
     }
 
+    const existingCentre = editingCentreId
+      ? centres.find((centre) => centre.id === editingCentreId)
+      : undefined
+    if (existingCentre && capacityMax < existingCentre.capacityUsed) {
+      setError(
+        `Maximum capacity (${capacityMax}) cannot be lower than current capacity used (${existingCentre.capacityUsed}).`,
+      )
+      return
+    }
+
     setSaving(true)
 
     try {
@@ -110,8 +120,13 @@ export function AdminCentresPage() {
           operatingHours: form.operatingHours.trim(),
           leadName: form.leadName.trim(),
       }
+      const nextStatus: CollectionCentre['status'] = existingCentre
+        ? existingCentre.capacityUsed / capacityMax >= 0.85
+          ? 'near_capacity'
+          : 'open'
+        : 'open'
       const response = editingCentreId
-        ? await client.models.CollectionCentre.update({ id: editingCentreId, ...input })
+        ? await client.models.CollectionCentre.update({ id: editingCentreId, ...input, status: nextStatus })
         : await client.models.CollectionCentre.create({ ...input, capacityUsed: 0, status: 'open' })
       const { data, errors } = response
 
@@ -120,7 +135,11 @@ export function AdminCentresPage() {
       }
 
       if (!data) {
-        throw new Error('AWS did not return the created centre record.')
+        throw new Error(
+          editingCentreId
+            ? 'AWS did not return the updated centre record.'
+            : 'AWS did not return the created centre record.',
+        )
       }
 
       setSuccess(editingCentreId

@@ -198,7 +198,7 @@ export function AdminSupportPage() {
       await adminUpdateSupportStatus({
         ticketId: selectedTicket.id,
         status: nextStatus,
-        assignedAdminUserId: assignedAdminId || undefined,
+        assignedAdminUserId: assignedAdminId || '',
       })
       setNotice(`Support ticket status updated to ${nextStatus}.`)
       await loadThread(selectedTicket.id)

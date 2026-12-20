@@ -118,8 +118,10 @@ export function AccountPage() {
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState<string | null>(null)
 
+  const userId = user?.id
+  const userNameFallback = user?.name
   const loadAccountData = useCallback(async () => {
-    if (!user || demo) return
+    if (!userId || demo) return
     setProfileLoading(true)
     setProfileError(null)
 
@@ -128,9 +130,10 @@ export function AccountPage() {
       attrs = await fetchUserAttributes()
     } catch {
       attrs = {}
+      setProfileError('Some Cognito account attributes could not be loaded right now.')
     }
 
-    const fallbackName = splitFullName(attrs.name || user.name)
+    const fallbackName = splitFullName(attrs.name || userNameFallback)
     let resolvedFirst = attrs.given_name ?? fallbackName.firstName
     let resolvedLast = attrs.family_name ?? fallbackName.lastName
     let resolvedPhone = attrs.phone_number ?? ''
@@ -145,6 +148,7 @@ export function AccountPage() {
       } catch {
         setMfaEnabledMethods([])
         setMfaPreferred(null)
+        setProfileError((prev) => prev ?? 'Unable to read current MFA preferences from Cognito.')
       }
     }
 
@@ -187,7 +191,7 @@ export function AccountPage() {
       })
       setProfileLoading(false)
     }
-  }, [user, demo, poolMfa.mode])
+  }, [userId, userNameFallback, demo, poolMfa.mode])
 
   useEffect(() => {
     let active = true
@@ -217,7 +221,7 @@ export function AccountPage() {
       setProfileFormError('Display name must be 100 characters or fewer.')
       return
     }
-    if (cleanPhone && !/^[+\d()\s-]{6,24}$/.test(cleanPhone)) {
+    if (cleanPhone && !/^[0-9+\-()\s*xX]{6,32}$/.test(cleanPhone)) {
       setProfileFormError('Please enter a valid phone number.')
       return
     }
@@ -720,7 +724,7 @@ export function AccountPage() {
                       Phone number
                       <input
                         type="tel"
-                        maxLength={24}
+                        maxLength={32}
                         placeholder="+91 98765 43210"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}

@@ -276,10 +276,11 @@ async function handleRegisterDonation(
           UpdateExpression:
             'SET capacityUsed = :nextUsed, #status = :nextStatus, updatedAt = :now',
           ConditionExpression:
-            'attribute_exists(id) AND capacityUsed = :expectedUsed AND capacityMax >= :nextUsed',
+            'attribute_exists(id) AND capacityUsed = :expectedUsed AND capacityMax = :expectedMax AND capacityMax >= :nextUsed',
           ExpressionAttributeNames: { '#status': 'status' },
           ExpressionAttributeValues: {
             ':expectedUsed': centre.capacityUsed,
+            ':expectedMax': centre.capacityMax,
             ':nextUsed': nextUsed,
             ':nextStatus': nextCentreStatus,
             ':now': nowIso,
@@ -367,7 +368,10 @@ async function handleCancelMyDonation(
     throw new Error('Associated collection centre was not found.')
   }
 
-  const nextUsed = Math.max(0, centre.capacityUsed - donation.quantityTotal)
+  if (centre.capacityUsed < donation.quantityTotal) {
+    throw new Error('Collection centre capacity count is out of sync; contact an administrator to reconcile before cancelling.')
+  }
+  const nextUsed = centre.capacityUsed - donation.quantityTotal
   const nextCentreStatus = nextUsed / Math.max(1, centre.capacityMax) >= 0.85 ? 'near_capacity' : 'open'
   const nowIso = new Date().toISOString()
 
@@ -397,10 +401,12 @@ async function handleCancelMyDonation(
           TableName: centreTable,
           Key: { id: centre.id },
           UpdateExpression: 'SET capacityUsed = :nextUsed, #status = :nextStatus, updatedAt = :now',
-          ConditionExpression: 'attribute_exists(id) AND capacityUsed = :expectedUsed',
+          ConditionExpression: 'attribute_exists(id) AND capacityUsed = :expectedUsed AND capacityUsed >= :releaseQty AND capacityMax = :expectedMax',
           ExpressionAttributeNames: { '#status': 'status' },
           ExpressionAttributeValues: {
             ':expectedUsed': centre.capacityUsed,
+            ':releaseQty': donation.quantityTotal,
+            ':expectedMax': centre.capacityMax,
             ':nextUsed': nextUsed,
             ':nextStatus': nextCentreStatus,
             ':now': nowIso,
@@ -471,7 +477,8 @@ async function handleAdminUpdateDonationStatus(
   if (!donation) {
     throw new Error('Donation record was not found.')
   }
-  if (donation.status === 'cancelled') {
+  const currentStatus = donation.status ?? 'available'
+  if (currentStatus === 'cancelled') {
     throw new Error('Cancelled donations cannot be reopened or modified.')
   }
   if (args.status === 'available' && donation.quantityAvailable <= 0) {
@@ -480,20 +487,37 @@ async function handleAdminUpdateDonationStatus(
   if (args.status === 'depleted' && donation.quantityAvailable > 0) {
     throw new Error('Cannot mark a donation with remaining available units as depleted.')
   }
+  const ALLOWED_STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+    registered: ['registered', 'inspected', 'available'],
+    inspected: ['inspected', 'available'],
+    available: ['inspected', 'available', 'allocated', 'depleted'],
+    allocated: ['allocated', 'available', 'depleted'],
+    depleted: ['depleted'],
+  }
+  const allowedNext = ALLOWED_STATUS_TRANSITIONS[currentStatus] ?? ['available']
+  if (!allowedNext.includes(args.status)) {
+    throw new Error(`Invalid donation status transition from "${currentStatus}" to "${args.status}".`)
+  }
 
   const nowIso = new Date().toISOString()
-  const noteSuffix = args.notes?.trim() ? ` (${requireNonEmptyText(args.notes, 'notes', 500)})` : ''
+  if (args.notes?.trim()) {
+    requireNonEmptyText(args.notes, 'notes', 500)
+  }
+  const statusCond = donation.status
+    ? 'attribute_exists(id) AND quantityAvailable = :expectedAvail AND #status = :expectedStatus'
+    : 'attribute_exists(id) AND quantityAvailable = :expectedAvail AND attribute_not_exists(#status)'
   await executeTransactChunks(ddb, [
     {
       Update: {
         TableName: donationTable,
         Key: { id: donationId },
         UpdateExpression: 'SET #status = :status, updatedAt = :now',
-        ConditionExpression: 'attribute_exists(id) AND (attribute_not_exists(#status) OR #status <> :cancelled)',
+        ConditionExpression: statusCond,
         ExpressionAttributeNames: { '#status': 'status' },
         ExpressionAttributeValues: {
           ':status': args.status,
-          ':cancelled': 'cancelled',
+          ':expectedAvail': donation.quantityAvailable,
+          ...(donation.status ? { ':expectedStatus': donation.status } : {}),
           ':now': nowIso,
         },
       },
@@ -504,7 +528,7 @@ async function handleAdminUpdateDonationStatus(
         Item: buildActivityLogItem({
           type: 'donation',
           title: `Donation marked ${args.status}`,
-          detail: `${donation.itemLabel} status updated by administrator${noteSuffix}.`,
+          detail: `${donation.itemLabel} status updated by administrator.`,
           actorUserId: callerSub,
           relatedEntityId: donationId,
           nowIso,

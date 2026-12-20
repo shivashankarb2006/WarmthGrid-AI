@@ -166,12 +166,14 @@ export function OperationalDashboardPanel() {
       if (operational) {
         const donations = getValue<Awaited<ReturnType<typeof listAllOperationalDonations>>>('Donation inventory')
         if (donations) {
-          const validDonations = donations.filter((item): item is NonNullable<typeof item> => Boolean(item))
+          const validDonations = donations
+            .filter((item): item is NonNullable<typeof item> => Boolean(item))
+            .filter((item) => item.status !== 'cancelled')
           setDonationsLoaded(true)
           output.push({
             label: 'Donation Batches',
             value: formatNumber(validDonations.length),
-            detail: validDonations.length === 0 ? 'No donation batches yet' : 'Authorized AWS inventory',
+            detail: validDonations.length === 0 ? 'No active donation batches yet' : 'Authorized AWS inventory',
             tone: 'forest',
             icon: HeartHandshake,
           })

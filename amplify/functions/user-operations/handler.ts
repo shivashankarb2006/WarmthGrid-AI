@@ -270,25 +270,25 @@ async function handleAdminSetUserActiveStatus(
   const activityTable = getRequiredEnv('ACTIVITY_LOG_TABLE_NAME')
   const nowIso = new Date().toISOString()
 
-  const res = await ddb.send(
-    new UpdateCommand({
-      TableName: userTable,
-      Key: { id: targetUserId },
-      UpdateExpression: 'SET isActive = :active, updatedAt = :now',
-      ConditionExpression: 'attribute_exists(id)',
-      ExpressionAttributeValues: {
-        ':active': args.isActive,
-        ':now': nowIso,
-      },
-      ReturnValues: 'ALL_NEW',
-    }),
-  )
-  const updated = res.Attributes as UserDbRecord | undefined
-  if (!updated) {
+  const existingRes = await ddb.send(new GetCommand({ TableName: userTable, Key: { id: targetUserId } }))
+  const existing = existingRes.Item as UserDbRecord | undefined
+  if (!existing) {
     throw new Error('Target user profile was not found.')
   }
 
   await executeTransactChunks(ddb, [
+    {
+      Update: {
+        TableName: userTable,
+        Key: { id: targetUserId },
+        UpdateExpression: 'SET isActive = :active, updatedAt = :now',
+        ConditionExpression: 'attribute_exists(id)',
+        ExpressionAttributeValues: {
+          ':active': args.isActive,
+          ':now': nowIso,
+        },
+      },
+    },
     {
       Put: {
         TableName: activityTable,
@@ -304,7 +304,7 @@ async function handleAdminSetUserActiveStatus(
     },
   ])
 
-  return projectUser(updated)
+  return projectUser({ ...existing, isActive: args.isActive, updatedAt: nowIso })
 }
 
 export const handler = async (event: AppSyncEvent<Record<string, unknown>>) => {

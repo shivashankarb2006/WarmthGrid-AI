@@ -68,7 +68,7 @@ See [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) for the full Mermaid diag
 Browser Client (React 19 + TypeScript + Vite 8)
   ├── AWS Amplify Hosting (Static SPA CDN + SPA fallback + HTTP security headers)
   ├── Amazon Cognito User Pool (Auth & 4 RBAC groups)
-  └── AWS AppSync GraphQL (default userPool auth, field-level auth, 39 VTL guards)
+  └── AWS AppSync GraphQL (default userPool auth, field-level auth, 40 VTL guards)
         ├── Authorized DynamoDB reads (minimal selectionSet projections)
         └── 34 AWS_LAMBDA data sources → 10 nodejs22.x Lambda functions
               ├── Transactional reads/writes → 13 PAY_PER_REQUEST DynamoDB tables
@@ -131,7 +131,7 @@ No `.env` file is required by the frontend. Runtime AWS configuration is read ex
 npx tsc -b --noEmit                          # Frontend TypeScript check
 npx tsc --noEmit -p amplify/tsconfig.json    # Backend TypeScript check
 npm.cmd run lint                             # ESLint check
-node --test tests/*.test.mjs                 # 80 automated unit/auth/MFA/synthesis tests
+node --test tests/*.test.mjs                 # 84 automated unit/auth/MFA/synthesis/regression tests
 npm.cmd run build                            # Production bundle into dist/
 npm.cmd audit --omit=dev                     # Production dependency vulnerability audit
 ```
@@ -174,7 +174,7 @@ No AI model is called at runtime inside WarmthGrid AI's application backend; Sma
 - **Volunteer & Shelter Coordinator live testing:** Automated backend, authorization, and synthesis tests pass, and both Donor and Admin centre-creation flows were manually verified; however, `0` Cognito accounts are currently assigned to `Volunteers` or `ShelterCoordinators`, so authenticated end-to-end live testing for those two roles remains pending.
 - **Outbound email (SES) inactive:** Email templates and sending code exist and return `skipped_unconfigured`. Amazon SES remains in sandbox mode with no verified sender identity; in-app notifications and support tickets are the active channels.
 - **Real-world deployment scope:** WarmthGrid AI is a hackathon prototype with genuine cloud infrastructure; no real-world beneficiary distribution, user growth, or relief impact figures are claimed.
-- **Planned future features not yet built:** Demand forecasting, live GPS/route tracking, geographic maps, SMS/push notifications, QR delivery sign-off, live weather APIs, historical time-series analytics, a collection-centre inactive/archived status, and a UI modal wired to the backend `getMyAssignedDeliveryManifest` query.
+- **Planned future features not yet built:** Demand forecasting, live GPS/route tracking, geographic maps, SMS/push notifications, QR delivery sign-off, live weather APIs, historical time-series analytics, a collection-centre inactive/archived status, and Admin UI for creating/reassigning `Shelter` and `Volunteer` profiles (`reassignShelterCoordinator` helper is wired in `src/lib/api.ts`). *(`getMyAssignedDeliveryManifest` is now wired in the Deliveries UI for assigned volunteers.)*
 - **Cognito MFA (Email OTP & SMS OTP) pending cloud enablement:** Frontend OTP verification, challenge selection, masked destinations, 60-second resend cooldown, and profile phone-verification / MFA preference controls are implemented and unit-tested locally. The live Cognito User Pool is already on the `ESSENTIALS` tier, but MFA remains `OFF` pending Amazon SES sender verification + sandbox exit (for Email OTP), SNS/End User Messaging SMS IAM role + India DLT compliance + sandbox exit (for SMS OTP), and explicit deployment approval. Neither real Email OTP nor real SMS OTP delivery has been tested yet.
 - **Dev-tooling advisories:** Production runtime dependencies (`npm audit --omit=dev`) have **0 vulnerabilities**. Transitive advisories exist inside dev/build-time Amplify CLI/CDK dependencies (not bundled into `dist/`); see [SECURITY_OVERVIEW.md](SECURITY_OVERVIEW.md).
 

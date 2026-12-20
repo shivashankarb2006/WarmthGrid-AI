@@ -100,7 +100,7 @@ function buildNavGroups(groups: string[]): NavGroup[] {
         { to: '/volunteers', label: 'Delivery Status', icon: MapPin },
       ],
     })
-  } else {
+  } else if (isDonor) {
     result.push({
       label: 'Donor Overview',
       items: [

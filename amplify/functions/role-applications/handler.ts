@@ -6,7 +6,7 @@ import { unmarshall } from '@aws-sdk/util-dynamodb'
 import { buildActivityLogItem } from '../shared/auditLog.js'
 import { encodeBoundCursor, parseBoundCursor, type BoundCursorScope } from '../shared/ddb.js'
 import { requireNonEmptyText, requirePositiveInteger } from '../shared/domainValidation.js'
-import { getCallerGroups, getRequiredEnv, requireCallerSub, type AppSyncIdentity } from '../shared/identity.js'
+import { getCallerGroups, getRequiredEnv, requireCallerSub, resolveAppSyncFieldName, type AppSyncIdentity } from '../shared/identity.js'
 import { tryWriteNotification } from '../shared/notifications.js'
 
 export const APPLICATION_TYPES = ['Volunteer', 'ShelterCoordinator'] as const
@@ -261,6 +261,11 @@ async function submitApplication(args: ApplicationArgs, identity?: AppSyncIdenti
   const applicantUsername = requireApplicantUsername(identity)
   const applicantEmail = await requireVerifiedCognitoEmail(identity, applicantUsername, applicantUserId)
   const applicationType = requireType(args.applicationType)
+  const callerGroups = getCallerGroups(identity)
+  const targetGroup = applicationType === 'Volunteer' ? 'Volunteers' : 'ShelterCoordinators'
+  if (callerGroups.includes(targetGroup)) {
+    throw new Error(`You already hold ${targetGroup} access and do not need to reapply.`)
+  }
   const applicantName = requireNonEmptyText(args.applicantName, 'Full name', 120)
   const phone = requireNonEmptyText(args.phone, 'Phone number', 40)
   const address = requireNonEmptyText(args.address, 'Address', 240)
@@ -511,7 +516,7 @@ async function reviewApplication(args: ReviewArgs, identity?: AppSyncIdentity) {
 }
 
 export const handler = async (event: AppSyncEvent<ApplicationArgs | ListArgs | ReviewArgs>) => {
-  const fieldName = event?.info?.fieldName ?? event?.fieldName
+  const fieldName = resolveAppSyncFieldName(event)
   const rawArgs = event?.arguments ?? event?.args ?? event?.payload
   if (!fieldName) throw new Error('Invalid AppSync role-application event: operation metadata is missing.')
   if (fieldName !== 'listMyRoleApplications' && fieldName !== 'adminListRoleApplications' && !rawArgs) {

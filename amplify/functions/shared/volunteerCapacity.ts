@@ -22,9 +22,7 @@ export function assertVolunteerCapacityFits(
   maxUnitsCapacity: number,
   deliveryQuantity: number,
 ): VolunteerVehicleType {
-  if (
-    !(vehicleType in VEHICLE_CAPACITY_LIMITS)
-  ) {
+  if (!Object.hasOwn(VEHICLE_CAPACITY_LIMITS, vehicleType)) {
     throw new Error(`Unsupported volunteer vehicle type: ${vehicleType}`)
   }
 

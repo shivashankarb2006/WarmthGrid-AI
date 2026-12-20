@@ -144,19 +144,19 @@ export function LandingPage() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-6 sm:py-3.5 lg:px-8">
           <Link
             to="/"
-            className="min-w-0 shrink rounded-xl focus-visible:outline-2 focus-visible:outline-forest-600"
+            className="shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-forest-600"
           >
-            <span className="sm:hidden">
+            <span className="xl:hidden">
               <BrandMark compact />
             </span>
-            <span className="hidden sm:inline-flex">
+            <span className="hidden xl:inline-flex">
               <BrandMark />
             </span>
           </Link>
 
           <nav
             aria-label="Landing sections"
-            className="hidden items-center gap-6 whitespace-nowrap text-sm font-medium text-ink-muted md:flex"
+            className="hidden items-center gap-6 whitespace-nowrap text-sm font-medium text-ink-muted lg:flex"
           >
             <a href="#problem" className="transition hover:text-forest-700">
               Problem
@@ -178,7 +178,7 @@ export function LandingPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="whitespace-nowrap sm:h-10 sm:px-4 sm:text-sm"
+                  className="whitespace-nowrap px-2.5 sm:h-10 sm:px-4 sm:text-sm"
                   onClick={() => {
                     void signOutUser().finally(() => navigate('/login', { replace: true }))
                   }}
@@ -189,7 +189,7 @@ export function LandingPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    className="whitespace-nowrap sm:h-10 sm:px-4 sm:text-sm"
+                    className="whitespace-nowrap px-2.5 sm:h-10 sm:px-4 sm:text-sm"
                   >
                     {isAdmin ? 'Admin' : 'Dashboard'}
                     <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
@@ -202,7 +202,7 @@ export function LandingPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="whitespace-nowrap sm:h-10 sm:px-4 sm:text-sm"
+                    className="whitespace-nowrap px-2.5 sm:h-10 sm:px-4 sm:text-sm"
                   >
                     Sign In
                   </Button>
@@ -211,10 +211,10 @@ export function LandingPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    className="whitespace-nowrap sm:h-10 sm:px-4 sm:text-sm"
+                    className="whitespace-nowrap px-2.5 sm:h-10 sm:px-4 sm:text-sm"
                   >
                     Get Started
-                    <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                    <ArrowRight className="hidden h-3.5 w-3.5 sm:inline sm:h-4 sm:w-4" aria-hidden="true" />
                   </Button>
                 </Link>
               </>

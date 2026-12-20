@@ -1,11 +1,14 @@
-import { CheckCircle2, Clock, Info, RefreshCw, Truck } from 'lucide-react'
+import { CheckCircle2, Clock, FileText, Info, RefreshCw, Truck } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../app/useAuth'
 import {
   assignOperationalDelivery,
   completeOperationalDelivery,
+  getMyAssignedDeliveryManifest,
   listAuthorizedDeliveries,
+  listAuthorizedShelters,
   listAuthorizedVolunteers,
+  listOperationalCentres,
   setOperationalVolunteerAvailability,
   unassignOperationalDelivery,
 } from '../../lib/api'
@@ -17,10 +20,22 @@ import { Button } from '../ui/Button'
 import { Card, CardHeader } from '../ui/Card'
 import { EmptyState } from '../ui/EmptyState'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
+import { Modal } from '../ui/Modal'
 import { StatCard } from '../ui/StatCard'
 
 type DeliveryRows = Awaited<ReturnType<typeof listAuthorizedDeliveries>>
 type VolunteerRows = Awaited<ReturnType<typeof listAuthorizedVolunteers>>
+type DeliveryManifest = Awaited<ReturnType<typeof getMyAssignedDeliveryManifest>>
+type VehicleType = NonNullable<
+  Parameters<typeof setOperationalVolunteerAvailability>[0]['vehicleType']
+>
+
+const VEHICLE_BOUNDS: Record<VehicleType, { min: number; max: number; label: string }> = {
+  ECargoBike: { min: 1, max: 40, label: 'E-cargo bike' },
+  Hatchback: { min: 1, max: 60, label: 'Hatchback' },
+  SUV: { min: 1, max: 100, label: 'SUV' },
+  CargoVan: { min: 1, max: 250, label: 'Cargo van' },
+}
 
 const DELIVERY_BADGE: Record<DeliveryStatus, 'amber' | 'teal' | 'forest'> = {
   pending: 'amber',
@@ -38,40 +53,79 @@ export function OperationalDeliveryPanel() {
   const { user } = useAuth()
   const isAdmin = user?.groups.includes('Admins') ?? false
   const isVolunteer = user?.groups.includes('Volunteers') ?? false
+  const isCoordinator = user?.groups.includes('ShelterCoordinators') ?? false
   const canReadVolunteerProfiles = isAdmin || isVolunteer
+  const canReadShelters = isAdmin || isCoordinator
   const roleKey = user?.groups.slice().sort().join(',') ?? ''
   const requestSequence = useRef(0)
   const [deliveries, setDeliveries] = useState<DeliveryRows>([])
   const [volunteers, setVolunteers] = useState<VolunteerRows>([])
+  const [centreNames, setCentreNames] = useState(new Map<string, string>())
+  const [shelterNames, setShelterNames] = useState(new Map<string, string>())
   const [selectedVolunteer, setSelectedVolunteer] = useState<Record<string, string>>({})
+  const [vehicleDrafts, setVehicleDrafts] = useState<Record<string, VehicleType>>({})
   const [capacityDrafts, setCapacityDrafts] = useState<Record<string, string>>({})
   const [statusFilter, setStatusFilter] = useState<'all' | DeliveryStatus>('all')
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [manifestOpen, setManifestOpen] = useState(false)
+  const [manifestLoading, setManifestLoading] = useState(false)
+  const [manifestError, setManifestError] = useState<string | null>(null)
+  const [manifest, setManifest] = useState<DeliveryManifest | null>(null)
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current
     setLoading(true)
-    setError(null)
-    setDeliveries([])
-    setVolunteers([])
+    setLoadError(null)
     try {
-      const [deliveryRows, volunteerRows] = await Promise.all([
-        listAuthorizedDeliveries(),
-        canReadVolunteerProfiles ? listAuthorizedVolunteers() : Promise.resolve([]),
-      ])
+      const [deliveryOutcome, volunteerOutcome, centresOutcome, sheltersOutcome] =
+        await Promise.allSettled([
+          listAuthorizedDeliveries(),
+          canReadVolunteerProfiles ? listAuthorizedVolunteers() : Promise.resolve([]),
+          listOperationalCentres(),
+          canReadShelters ? listAuthorizedShelters() : Promise.resolve([]),
+        ])
       if (sequence !== requestSequence.current) return
-      setDeliveries(deliveryRows)
-      setVolunteers(volunteerRows)
-    } catch (loadError) {
-      if (sequence !== requestSequence.current) return
-      setError(toUserFacingError(loadError, 'Unable to load authorized AWS delivery data.'))
+      if (deliveryOutcome.status === 'rejected') {
+        setDeliveries([])
+        setVolunteers([])
+        setLoadError(
+          toUserFacingError(
+            deliveryOutcome.reason,
+            'Unable to load authorized AWS delivery data.',
+          ),
+        )
+        return
+      }
+      setDeliveries(deliveryOutcome.value)
+      if (volunteerOutcome.status === 'fulfilled') {
+        setVolunteers(volunteerOutcome.value)
+      } else {
+        setVolunteers([])
+        setActionError(
+          toUserFacingError(
+            volunteerOutcome.reason,
+            'Volunteer profiles could not be loaded.',
+          ),
+        )
+      }
+      setCentreNames(
+        centresOutcome.status === 'fulfilled'
+          ? new Map(centresOutcome.value.map((item) => [item.id, item.name]))
+          : new Map(),
+      )
+      setShelterNames(
+        sheltersOutcome.status === 'fulfilled'
+          ? new Map(sheltersOutcome.value.map((item) => [item.id, item.name]))
+          : new Map(),
+      )
     } finally {
       if (sequence === requestSequence.current) setLoading(false)
     }
-  }, [canReadVolunteerProfiles])
+  }, [canReadVolunteerProfiles, canReadShelters])
 
   useEffect(() => {
     // Starts asynchronous AWS reads; state updates resolve after completion.
@@ -80,18 +134,42 @@ export function OperationalDeliveryPanel() {
     return () => { requestSequence.current += 1 }
   }, [refresh, roleKey, user?.id])
 
-  const runAction = async (id: string, action: () => Promise<{ message: string }>) => {
+  const runAction = async (
+    id: string,
+    action: () => Promise<{ message: string }>,
+    options?: { refreshCentres?: boolean },
+  ) => {
     setBusyId(id)
-    setError(null)
+    setActionError(null)
     setNotice(null)
     try {
       const result = await action()
       setNotice(result.message)
+      if (options?.refreshCentres) {
+        window.dispatchEvent(new Event('warmthgrid:refresh-centres'))
+      }
       await refresh()
-    } catch (actionError) {
-      setError(toUserFacingError(actionError, 'The AWS operation failed.'))
+    } catch (err) {
+      setActionError(toUserFacingError(err, 'The AWS operation failed.'))
     } finally {
       setBusyId(null)
+    }
+  }
+
+  const openManifest = async (deliveryId: string) => {
+    setManifestOpen(true)
+    setManifestLoading(true)
+    setManifestError(null)
+    setManifest(null)
+    try {
+      const data = await getMyAssignedDeliveryManifest(deliveryId)
+      setManifest(data)
+    } catch (err) {
+      setManifestError(
+        toUserFacingError(err, 'Unable to load the assigned delivery manifest.'),
+      )
+    } finally {
+      setManifestLoading(false)
     }
   }
 
@@ -133,10 +211,23 @@ export function OperationalDeliveryPanel() {
         </div>
       ) : null}
 
-      {error ? (
+      {actionError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            className="text-xs font-semibold underline"
+            onClick={() => setActionError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {loadError ? (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
           <p className="font-semibold">Unable to load delivery or volunteer records</p>
-          <p className="mt-1 text-xs">{error}</p>
+          <p className="mt-1 text-xs">{loadError}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={() => void refresh()}>
             Retry
           </Button>
@@ -145,7 +236,7 @@ export function OperationalDeliveryPanel() {
 
       {loading ? (
         <LoadingSkeleton variant="cards" rows={3} />
-      ) : !error ? (
+      ) : !loadError ? (
         <>
           <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
@@ -252,7 +343,9 @@ export function OperationalDeliveryPanel() {
                               </Badge>
                             </div>
                             <p className="text-xs text-ink-muted">
-                              Centre {delivery.centreId} → Shelter {delivery.shelterId} · {delivery.scheduledWindow}
+                              {centreNames.get(delivery.centreId) ?? `Centre ${delivery.centreId}`} →{' '}
+                              {shelterNames.get(delivery.shelterId) ?? `Shelter ${delivery.shelterId}`} ·{' '}
+                              {delivery.scheduledWindow}
                             </p>
                             <p className="text-xs text-ink-subtle">
                               {volunteer
@@ -347,7 +440,11 @@ export function OperationalDeliveryPanel() {
                                   size="sm"
                                   disabled={busyId !== null}
                                   onClick={() =>
-                                    void runAction(delivery.id, () => completeOperationalDelivery(delivery.id))
+                                    void runAction(
+                                      delivery.id,
+                                      () => completeOperationalDelivery(delivery.id),
+                                      { refreshCentres: true },
+                                    )
                                   }
                                 >
                                   Confirm Completion
@@ -355,16 +452,34 @@ export function OperationalDeliveryPanel() {
                               </div>
                             ) : null}
 
-                            {isVolunteer && !isAdmin && delivery.status === 'assigned' ? (
-                              <Button
-                                size="sm"
-                                disabled={busyId !== null}
-                                onClick={() =>
-                                  void runAction(delivery.id, () => completeOperationalDelivery(delivery.id))
-                                }
-                              >
-                                Confirm Delivery Complete
-                              </Button>
+                            {isVolunteer &&
+                            !isAdmin &&
+                            delivery.status === 'assigned' &&
+                            Boolean(delivery.volunteerId && volunteerById.has(delivery.volunteerId)) ? (
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={busyId !== null}
+                                  onClick={() => void openManifest(delivery.id)}
+                                >
+                                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                                  View Manifest
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={busyId !== null}
+                                  onClick={() =>
+                                    void runAction(
+                                      delivery.id,
+                                      () => completeOperationalDelivery(delivery.id),
+                                      { refreshCentres: true },
+                                    )
+                                  }
+                                >
+                                  Confirm Delivery Complete
+                                </Button>
+                              </div>
                             ) : null}
                           </div>
                         </div>
@@ -429,37 +544,45 @@ export function OperationalDeliveryPanel() {
                   />
                 ) : (
                   <ul className="divide-y divide-border-warm">
-                    {volunteers.map((volunteer) => (
+                    {volunteers.map((volunteer) => {
+                      const draftVehicle = (vehicleDrafts[volunteer.id] ?? volunteer.vehicleType) as VehicleType
+                      const bounds = VEHICLE_BOUNDS[draftVehicle]
+                      const capRaw = capacityDrafts[volunteer.id] ?? String(volunteer.maxUnitsCapacity)
+                      const capNum = Number(capRaw)
+                      const capValid = /^\d+$/.test(capRaw) && capNum >= bounds.min && capNum <= bounds.max
+                      return (
                       <li key={volunteer.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                         <div>
                           <p className="font-medium text-ink">{volunteer.name}</p>
                           <p className="text-xs text-ink-muted">
                             {volunteer.zone} · {volunteer.vehicleType} · {volunteer.maxUnitsCapacity} units · {volunteer.availability}
                           </p>
+                          <p className="text-[11px] text-ink-subtle">
+                            Allowed capacity for {bounds.label}: {bounds.min}–{bounds.max} units
+                          </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <select
                             aria-label={`Vehicle type for ${volunteer.name}`}
                             className="h-9 rounded-lg border border-border-warm bg-white px-2 text-sm"
-                            value={volunteer.vehicleType}
+                            value={draftVehicle}
                             disabled={busyId !== null || volunteer.availability === 'on_delivery'}
-                            onChange={(event) =>
-                              void runAction(volunteer.id, () =>
-                                setOperationalVolunteerAvailability({
-                                  volunteerId: volunteer.id,
-                                  availability: volunteer.availability as 'available' | 'off_duty',
-                                  vehicleType: event.target.value as NonNullable<
-                                    Parameters<typeof setOperationalVolunteerAvailability>[0]['vehicleType']
-                                  >,
-                                  maxUnitsCapacity: volunteer.maxUnitsCapacity,
-                                }),
-                              )
-                            }
+                            onChange={(event) => {
+                              const nextVeh = event.target.value as VehicleType
+                              setVehicleDrafts((drafts) => ({ ...drafts, [volunteer.id]: nextVeh }))
+                              const nextBounds = VEHICLE_BOUNDS[nextVeh]
+                              if (capNum > nextBounds.max) {
+                                setCapacityDrafts((drafts) => ({
+                                  ...drafts,
+                                  [volunteer.id]: String(nextBounds.max),
+                                }))
+                              }
+                            }}
                           >
-                            <option value="CargoVan">Cargo van</option>
-                            <option value="Hatchback">Hatchback</option>
-                            <option value="SUV">SUV</option>
-                            <option value="ECargoBike">E-cargo bike</option>
+                            <option value="CargoVan">Cargo van (1–250)</option>
+                            <option value="Hatchback">Hatchback (1–60)</option>
+                            <option value="SUV">SUV (1–100)</option>
+                            <option value="ECargoBike">E-cargo bike (1–40)</option>
                           </select>
                           <label className="sr-only" htmlFor={`capacity-${volunteer.id}`}>
                             Maximum units for {volunteer.name}
@@ -468,9 +591,10 @@ export function OperationalDeliveryPanel() {
                             id={`capacity-${volunteer.id}`}
                             className="h-9 w-24 rounded-lg border border-border-warm px-2 text-sm"
                             type="number"
-                            min="1"
+                            min={bounds.min}
+                            max={bounds.max}
                             step="1"
-                            value={capacityDrafts[volunteer.id] ?? String(volunteer.maxUnitsCapacity)}
+                            value={capRaw}
                             disabled={busyId !== null || volunteer.availability === 'on_delivery'}
                             onChange={(event) =>
                               setCapacityDrafts((drafts) => ({
@@ -482,25 +606,19 @@ export function OperationalDeliveryPanel() {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={
-                              busyId !== null ||
-                              volunteer.availability === 'on_delivery' ||
-                              !/^\d+$/.test(capacityDrafts[volunteer.id] ?? String(volunteer.maxUnitsCapacity)) ||
-                              Number(capacityDrafts[volunteer.id] ?? volunteer.maxUnitsCapacity) < 1
-                            }
+                            disabled={busyId !== null || volunteer.availability === 'on_delivery' || !capValid}
                             onClick={() =>
                               void runAction(volunteer.id, () =>
                                 setOperationalVolunteerAvailability({
                                   volunteerId: volunteer.id,
                                   availability: volunteer.availability as 'available' | 'off_duty',
-                                  maxUnitsCapacity: Number(
-                                    capacityDrafts[volunteer.id] ?? volunteer.maxUnitsCapacity,
-                                  ),
+                                  vehicleType: draftVehicle,
+                                  maxUnitsCapacity: capNum,
                                 }),
                               )
                             }
                           >
-                            Save capacity
+                            Save vehicle
                           </Button>
                           <Button
                             size="sm"
@@ -518,7 +636,8 @@ export function OperationalDeliveryPanel() {
                           </Button>
                         </div>
                       </li>
-                    ))}
+                      )
+                    })}
                   </ul>
                 )}
               </div>
@@ -526,6 +645,52 @@ export function OperationalDeliveryPanel() {
           ) : null}
         </>
       ) : null}
+
+      <Modal
+        isOpen={manifestOpen}
+        onClose={() => setManifestOpen(false)}
+        title="Assigned Delivery Manifest"
+        subtitle={manifest ? `${manifest.trackingCode} · ${deliveryStatusLabelMap[manifest.status]}` : 'Authorized pickup and destination details'}
+      >
+        {manifestLoading ? (
+          <p role="status" className="text-sm text-ink-muted">Loading manifest from AWS…</p>
+        ) : manifestError ? (
+          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+            {manifestError}
+          </div>
+        ) : manifest ? (
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-xs font-semibold uppercase text-ink-subtle">Load</dt>
+              <dd className="mt-0.5 text-ink">{manifest.quantity} {manifest.category}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase text-ink-subtle">Estimated Distance</dt>
+              <dd className="mt-0.5 text-ink">{manifest.distanceKm.toFixed(1)} km</dd>
+            </div>
+            <div className="sm:col-span-2 rounded-xl border border-border-warm bg-canvas p-3">
+              <dt className="text-xs font-semibold uppercase text-ink-subtle">Pickup Collection Centre</dt>
+              <dd className="mt-1 font-medium text-ink">{manifest.pickupCentreName}</dd>
+              <dd className="text-xs text-ink-muted">{manifest.pickupCentreAddress}, {manifest.pickupCentreDistrict}</dd>
+            </div>
+            <div className="sm:col-span-2 rounded-xl border border-border-warm bg-canvas p-3">
+              <dt className="text-xs font-semibold uppercase text-ink-subtle">Destination Shelter</dt>
+              <dd className="mt-1 font-medium text-ink">{manifest.destinationShelterName}</dd>
+              <dd className="text-xs text-ink-muted">{manifest.destinationAddress}, {manifest.destinationDistrict}</dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-xs font-semibold uppercase text-ink-subtle">Window &amp; Updated</dt>
+              <dd className="mt-0.5 text-xs text-ink-muted">{manifest.scheduledWindow} · {manifest.updatedAtLabel}</dd>
+            </div>
+            {manifest.notes ? (
+              <div className="sm:col-span-2">
+                <dt className="text-xs font-semibold uppercase text-ink-subtle">Notes</dt>
+                <dd className="mt-0.5 text-xs text-ink-muted">{manifest.notes}</dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+      </Modal>
     </div>
   )
 }

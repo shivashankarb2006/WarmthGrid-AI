@@ -134,19 +134,30 @@ export function AdminUsersPage() {
       setAnnounceError('Title and message are required.')
       return
     }
+    const trimmedLink = announceLink.trim()
+    if (
+      trimmedLink &&
+      (!trimmedLink.startsWith('/') ||
+        trimmedLink.startsWith('//') ||
+        trimmedLink.includes('\\'))
+    ) {
+      setAnnounceError('Optional link path must start with a single "/" (internal route).')
+      return
+    }
     setAnnounceBusy(true)
     try {
       await adminCreateAnnouncement({
         recipientUserId: announceTarget.id,
         title: announceTitle.trim(),
         message: announceMessage.trim(),
-        linkPath: announceLink.trim() || undefined,
+        linkPath: trimmedLink || undefined,
       })
       setNotice(`In-app notification sent to ${announceTarget.displayName}.`)
       setAnnounceTarget(null)
       setAnnounceTitle('')
       setAnnounceMessage('')
       setAnnounceLink('/dashboard')
+      window.dispatchEvent(new Event('warmthgrid:refresh-notifications'))
     } catch (err) {
       setAnnounceError(toUserFacingError(err, 'Could not send notification.'))
     } finally {

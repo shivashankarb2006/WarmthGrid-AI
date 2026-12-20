@@ -73,7 +73,7 @@ test('Demo Mode role application operation is local-only and marked as demonstra
   const page = src('src/pages/RequestAccessPage.tsx')
   const context = src('src/app/RoleApplicationsContext.tsx')
   assert.match(page, /if \(demo\) result = addDemoApplication/)
-  assert.match(page, /else result = await submitRoleApplication/)
+  assert.match(page, /else \{\s*result = await submitRoleApplication/)
   assert.match(page, /Local Demo Mode/)
   assert.match(context, /if \(!isLocalDemoMode\(\)\) throw/)
   assert.match(context, /DEMO-\$\{crypto\.randomUUID\(\)\}/)

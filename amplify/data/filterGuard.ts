@@ -152,6 +152,7 @@ export const RESTRICTED_MUTATION_INPUT_POLICIES: readonly FilterGuardPolicy[] = 
       'shelterId',
       'centreId',
       'recommendedUnits',
+      'status',
     ],
     targetResolvers: [{ typeName: 'Mutation', fieldName: 'updateAllocation' }],
   },
@@ -177,6 +178,7 @@ export const RESTRICTED_MUTATION_INPUT_POLICIES: readonly FilterGuardPolicy[] = 
     id: 'VolunteerStateMutationGuardFn',
     name: 'VolunteerStateMutationGuard',
     blockedFields: [
+      'userId',
       'availability',
       'activeDeliveryId',
       'completedDeliveries',
@@ -184,6 +186,19 @@ export const RESTRICTED_MUTATION_INPUT_POLICIES: readonly FilterGuardPolicy[] = 
       'maxUnitsCapacity',
     ],
     targetResolvers: [{ typeName: 'Mutation', fieldName: 'updateVolunteer' }],
+  },
+  {
+    id: 'DonationStateMutationGuardFn',
+    name: 'DonationStateMutationGuard',
+    blockedFields: [
+      'donorUserId',
+      'quantityTotal',
+      'quantityAvailable',
+      'status',
+      'centreId',
+      'category',
+    ],
+    targetResolvers: [{ typeName: 'Mutation', fieldName: 'updateDonation' }],
   },
 ]
 

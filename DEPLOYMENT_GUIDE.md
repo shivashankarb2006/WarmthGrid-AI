@@ -100,7 +100,7 @@ Submit manually via **Amazon SES → Account dashboard → Request production ac
 
 ### Prerequisites Verified Read-Only (`2026-12-20`)
 1. **Cognito User Pool Tier:** Already **`ESSENTIALS`** (Email OTP MFA is supported with no tier upgrade required).
-2. **Existing Users:** `3` total (`2` confirmed with verified email addresses, `1` unconfirmed, `0` phone numbers / `0` verified phone numbers). `MfaConfiguration` is **`OFF`**; `AccountRecoverySetting` is **`1:verified_email`**. App Client `AuthSessionValidity` is `3` minutes (`USER_SRP_AUTH`, `ALLOW_CUSTOM_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`, `PreventUserExistenceErrors: ENABLED`, no client secret).
+2. **Existing Users:** `4` total (`3` confirmed with verified email addresses, `1` unconfirmed, `1` unverified phone number; `Admins: 1`, `Donors: 3`, `Volunteers: 0`, `ShelterCoordinators: 0`). `MfaConfiguration` is **`OFF`**; `AccountRecoverySetting` is **`1:verified_email`**. App Client `AuthSessionValidity` is `3` minutes (`USER_SRP_AUTH`, `ALLOW_CUSTOM_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`, `PreventUserExistenceErrors: ENABLED`, no client secret).
 3. **Email OTP (Amazon SES in `ap-south-1`):** Sandbox (`ProductionAccessEnabled: false`), `0` verified identities, `0` configuration sets, `BOUNCE`/`COMPLAINT` suppression enabled, `COGNITO_DEFAULT` email sending active.
 4. **SMS OTP (Amazon SNS / AWS End User Messaging SMS in `ap-south-1`):**
    - No Cognito SMS IAM role (`SnsCallerArn` absent).
@@ -159,7 +159,7 @@ Permissions policy (minimum required `sns:Publish` action):
 *(In standard AWS Cognito SMS direct-publish configurations, `sns:Publish` targets phone numbers rather than a fixed SNS topic ARN, so `"Resource": "*"` is required by AWS; mitigate abuse via the monthly SMS spend limit, CloudWatch alarms, and Cognito throttling.)*
 
 ### Frontend Deployment Status
-- Amplify Hosting app `warmthgrid-ai` (`main` branch, `https://main.d1mulxif115bss.amplifyapp.com`) runs manual prebuilt ZIP **job `3`** (`SUCCEED`, `2026-12-20T10:53:01+05:30`).
+- Amplify Hosting app `warmthgrid-ai` (`main` branch, `https://main.d1mulxif115bss.amplifyapp.com`) runs manual prebuilt ZIP **job `4`** (`SUCCEED`, `2026-12-20T15:38+05:30`, `294,570` bytes, `46` POSIX entries).
 - Safe compatibility: while `MfaConfiguration` is `OFF`, `AccountPage` honestly shows MFA as disabled on the server and disables SMS phone-verification submission until AWS SMS is configured.
 
 ### Staged Backend Configuration (DO NOT apply until approved)

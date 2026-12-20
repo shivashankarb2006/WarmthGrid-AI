@@ -208,7 +208,9 @@ test('userOperations enforces ownership, blocks role escalation, verifies Cognit
             calls.push(cmd)
             const name = cmd.constructor.name
             if (name === 'GetCommand') {
-              return { Item: cmd.input.Key.id === DONOR_ID.sub ? userRecord : undefined }
+              if (cmd.input.Key.id === DONOR_ID.sub) return { Item: userRecord }
+              if (cmd.input.Key.id === OTHER_DONOR_ID.sub) return { Item: { ...userRecord, id: OTHER_DONOR_ID.sub } }
+              return { Item: undefined }
             }
             if (name === 'UpdateCommand') {
               if (cmd.input.Key.id === DONOR_ID.sub) {
@@ -365,6 +367,7 @@ test('supportOperations enforces ownership, sanitization, dedupe lock, and Close
       async () => {
         const tickets = new Map()
         const messages = []
+        const notifications = []
         let lastTx = null
 
         await withMockDdb(
@@ -382,11 +385,21 @@ test('supportOperations enforces ownership, sanitization, dedupe lock, and Close
                 if (item.Update?.TableName === 'SupportTicketTable') {
                   const t = tickets.get(item.Update.Key.id)
                   if (t) {
-                    t.status = item.Update.ExpressionAttributeValues[':nextStatus']
-                    t.messageCount += 1
+                    const vals = item.Update.ExpressionAttributeValues
+                    t.status = vals[':nextStatus'] ?? vals[':status']
+                    if (vals[':one']) t.messageCount += 1
+                    if (vals[':assignedAdmin']) {
+                      t.assignedAdminUserId = vals[':assignedAdmin']
+                    } else if (item.Update.UpdateExpression?.includes('REMOVE assignedAdminUserId')) {
+                      delete t.assignedAdminUserId
+                    }
                   }
                 }
               }
+              return {}
+            }
+            if (name === 'PutCommand' && cmd.input.TableName === 'NotificationTable') {
+              notifications.push(cmd.input.Item)
               return {}
             }
             if (name === 'GetCommand') {
@@ -423,7 +436,7 @@ test('supportOperations enforces ownership, sanitization, dedupe lock, and Close
             assert.ok(!created.ticket.subject.includes('\u0007'))
             assert.ok(!created.message.body.includes('\u0000'))
             assert.ok(lastTx.some((i) => i.Put?.Item?.recordType === 'dedupeLock'))
-            assert.ok(lastTx.some((i) => i.Put?.TableName === 'NotificationTable'))
+            assert.ok(notifications.some((n) => n.type === 'support_submitted' && n.emailStatus === 'skipped_unconfigured'))
 
             // Cross-user access denied.
             await assert.rejects(

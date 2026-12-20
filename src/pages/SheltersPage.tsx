@@ -155,8 +155,26 @@ export function SheltersPage() {
       return
     }
     const qty = qtyCheck.value
+    if (editingRequest && qty < editingRequest.quantityFulfilled) {
+      setFormError(
+        `Requested units (${qty}) cannot be lower than already fulfilled units (${editingRequest.quantityFulfilled}).`,
+      )
+      return
+    }
     if (!neededBy.trim()) {
       setFormError('Please provide a target needed-by timeframe.')
+      return
+    }
+    if (neededBy.trim().length > 120) {
+      setFormError('Needed-by timeframe must be 120 characters or fewer.')
+      return
+    }
+    if (!notes.trim()) {
+      setFormError('Please provide operational context or sizing notes.')
+      return
+    }
+    if (notes.trim().length > 1000) {
+      setFormError('Notes must be 1,000 characters or fewer.')
       return
     }
     if (!selectedShelterId && !editingRequest) {
@@ -164,13 +182,16 @@ export function SheltersPage() {
       return
     }
 
+    const targetShelterName =
+      shelterMap.get(editingRequest?.shelterId ?? selectedShelterId)?.name ?? 'Shelter'
+    const wasEdit = Boolean(editingRequest)
     setIsSubmitting(true)
     setFormError(null)
     try {
       if (editingRequest) {
         await editOperationalShelterRequest({
           requestId: editingRequest.id,
-          category,
+          ...(editingRequest.quantityFulfilled === 0 ? { category } : {}),
           quantityRequested: qty,
           urgency,
           neededBy: neededBy.trim(),
@@ -186,24 +207,33 @@ export function SheltersPage() {
           notes: notes.trim(),
         })
       }
-      await refreshOperational()
     } catch (submitError) {
       setFormError(
         toUserFacingError(submitError, 'Shelter request could not be submitted.'),
       )
-      return
-    } finally {
       setIsSubmitting(false)
+      return
     }
 
-    const shelterName = shelterMap.get(editingRequest?.shelterId ?? selectedShelterId)?.name ?? 'Shelter'
-    setFormError(null)
-    setSuccessNotice(`AWS confirmed the ${urgency} request for ${qty} ${category} at ${shelterName}.`)
     setQuantityRequested('40')
     setNeededBy('Tonight, 21:00')
     setNotes('')
     setEditingRequest(null)
     setIsModalOpen(false)
+    setFormError(null)
+    setIsSubmitting(false)
+    try {
+      await refreshOperational()
+      setSuccessNotice(
+        wasEdit
+          ? `Updated ${urgency} request for ${qty} ${category} at ${targetShelterName}.`
+          : `AWS confirmed the ${urgency} request for ${qty} ${category} at ${targetShelterName}.`,
+      )
+    } catch {
+      setSuccessNotice(
+        `Request saved in AWS for ${targetShelterName}. Refresh the page if the updated row is not shown yet.`,
+      )
+    }
   }
 
   return (
@@ -497,8 +527,13 @@ export function SheltersPage() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => {
+          if (isSubmitting) return
           setIsModalOpen(false)
           setEditingRequest(null)
+          setFormError(null)
+          setQuantityRequested('40')
+          setNeededBy('Tonight, 21:00')
+          setNotes('')
         }}
         title={editingRequest ? 'Edit Shelter Resource Request' : 'Submit Shelter Resource Request'}
         subtitle="Submits through the shelter operations Lambda using your authorized AWS account."
@@ -534,8 +569,9 @@ export function SheltersPage() {
               Resource Category
               <select
                 value={category}
+                disabled={Boolean(editingRequest && editingRequest.quantityFulfilled > 0)}
                 onChange={(e) => setCategory(e.target.value as ItemCategory)}
-                className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none"
+                className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none disabled:opacity-60"
               >
                 {ITEM_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -566,8 +602,9 @@ export function SheltersPage() {
               Units Needed *
               <input
                 type="number"
-                min={1}
+                min={editingRequest ? Math.max(1, editingRequest.quantityFulfilled) : 1}
                 max={1000}
+                step={1}
                 required
                 value={quantityRequested}
                 onChange={(e) => setQuantityRequested(e.target.value)}
@@ -580,6 +617,7 @@ export function SheltersPage() {
               <input
                 type="text"
                 required
+                maxLength={120}
                 value={neededBy}
                 onChange={(e) => setNeededBy(e.target.value)}
                 placeholder="e.g., Tonight, 21:00"
@@ -589,9 +627,11 @@ export function SheltersPage() {
           </div>
 
           <label className="block text-xs font-medium text-ink">
-            Operational Context / Sizing Notes
+            Operational Context / Sizing Notes *
             <textarea
               rows={2}
+              required
+              maxLength={1000}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g., Overflow family cots opening before midnight"
@@ -602,9 +642,14 @@ export function SheltersPage() {
           <div className="flex items-center justify-end gap-2.5 border-t border-border-warm pt-4">
             <Button
               variant="ghost"
+              disabled={isSubmitting}
               onClick={() => {
                 setIsModalOpen(false)
                 setEditingRequest(null)
+                setFormError(null)
+                setQuantityRequested('40')
+                setNeededBy('Tonight, 21:00')
+                setNotes('')
               }}
             >
               Cancel

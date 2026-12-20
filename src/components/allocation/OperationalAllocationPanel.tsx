@@ -35,6 +35,7 @@ export function OperationalAllocationPanel() {
   const [selectedRecId, setSelectedRecId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -79,7 +80,7 @@ export function OperationalAllocationPanel() {
   const stage = async (recommendation: Recommendation) => {
     setBusyId(recommendation.id)
     setNotice(null)
-    setError(null)
+    setActionError(null)
     try {
       const result = await stageOperationalAllocation({
         requestId: recommendation.requestId,
@@ -89,7 +90,7 @@ export function OperationalAllocationPanel() {
       setNotice(result.message)
       await refresh()
     } catch (stageError) {
-      setError(toUserFacingError(stageError, 'Allocation staging failed.'))
+      setActionError(toUserFacingError(stageError, 'Allocation staging failed.'))
     } finally {
       setBusyId(null)
     }
@@ -135,6 +136,19 @@ export function OperationalAllocationPanel() {
       {notice ? (
         <div role="status" className="rounded-xl border border-forest-200 bg-forest-50 p-3 text-sm text-forest-800">
           {notice}
+        </div>
+      ) : null}
+
+      {actionError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            className="text-xs font-semibold underline"
+            onClick={() => setActionError(null)}
+          >
+            Dismiss
+          </button>
         </div>
       ) : null}
 
