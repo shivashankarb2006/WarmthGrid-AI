@@ -159,7 +159,7 @@ Permissions policy (minimum required `sns:Publish` action):
 *(In standard AWS Cognito SMS direct-publish configurations, `sns:Publish` targets phone numbers rather than a fixed SNS topic ARN, so `"Resource": "*"` is required by AWS; mitigate abuse via the monthly SMS spend limit, CloudWatch alarms, and Cognito throttling.)*
 
 ### Frontend Deployment Status
-- Amplify Hosting app `warmthgrid-ai` (`main` branch, `https://main.d1mulxif115bss.amplifyapp.com`) runs manual prebuilt ZIP **job `4`** (`SUCCEED`, `2026-12-20T15:38+05:30`, `294,570` bytes, `46` POSIX entries).
+- Amplify Hosting app `warmthgrid-ai` (`main` branch, `https://main.d1mulxif115bss.amplifyapp.com`) runs manual prebuilt ZIP **job `5`** (`SUCCEED`, `2026-12-20`, `298,100` bytes, `46` POSIX entries).
 - Safe compatibility: while `MfaConfiguration` is `OFF`, `AccountPage` honestly shows MFA as disabled on the server and disables SMS phone-verification submission until AWS SMS is configured.
 
 ### Staged Backend Configuration (DO NOT apply until approved)

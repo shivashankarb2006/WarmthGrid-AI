@@ -2,7 +2,9 @@ import { CheckCircle2, Clock, FileText, Info, RefreshCw, Truck } from 'lucide-re
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../app/useAuth'
 import {
+  adminListUsers,
   assignOperationalDelivery,
+  client,
   completeOperationalDelivery,
   getMyAssignedDeliveryManifest,
   listAuthorizedDeliveries,
@@ -12,7 +14,7 @@ import {
   setOperationalVolunteerAvailability,
   unassignOperationalDelivery,
 } from '../../lib/api'
-import { toUserFacingError } from '../../lib/apiErrors'
+import { throwApiErrors, toUserFacingError } from '../../lib/apiErrors'
 import type { DeliveryStatus } from '../../types/domain'
 import { deliveryStatusLabelMap } from '../../utils/formatters'
 import { Badge } from '../ui/Badge'
@@ -75,6 +77,80 @@ export function OperationalDeliveryPanel() {
   const [manifestLoading, setManifestLoading] = useState(false)
   const [manifestError, setManifestError] = useState<string | null>(null)
   const [manifest, setManifest] = useState<DeliveryManifest | null>(null)
+  const [addVolunteerOpen, setAddVolunteerOpen] = useState(false)
+  const [volunteerUsers, setVolunteerUsers] = useState<Array<{ id: string; displayName: string; email: string }>>([])
+  const [volunteerUsersLoading, setVolunteerUsersLoading] = useState(false)
+  const [newVolUserId, setNewVolUserId] = useState('')
+  const [newVolName, setNewVolName] = useState('')
+  const [newVolZone, setNewVolZone] = useState('')
+  const [newVolVehicle, setNewVolVehicle] = useState<VehicleType>('Hatchback')
+  const [newVolCapacity, setNewVolCapacity] = useState('40')
+  const [newVolPhone, setNewVolPhone] = useState('')
+  const [addVolunteerError, setAddVolunteerError] = useState<string | null>(null)
+  const [addVolunteerSaving, setAddVolunteerSaving] = useState(false)
+
+  const openAddVolunteerModal = async () => {
+    setAddVolunteerOpen(true)
+    setAddVolunteerError(null)
+    setVolunteerUsersLoading(true)
+    try {
+      const users = await adminListUsers('volunteer')
+      setVolunteerUsers(
+        users
+          .filter((item) => item.isActive)
+          .map((item) => ({ id: item.id, displayName: item.displayName, email: item.email })),
+      )
+    } catch (err) {
+      setVolunteerUsers([])
+      setAddVolunteerError(toUserFacingError(err, 'Unable to load volunteer user accounts.'))
+    } finally {
+      setVolunteerUsersLoading(false)
+    }
+  }
+
+  const handleCreateVolunteer = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!isAdmin || addVolunteerSaving) return
+    setAddVolunteerError(null)
+    const bounds = VEHICLE_BOUNDS[newVolVehicle]
+    const cap = Number(newVolCapacity)
+    if (!newVolName.trim() || !newVolZone.trim() || !newVolPhone.trim()) {
+      setAddVolunteerError('Name, zone, and masked phone label are required.')
+      return
+    }
+    if (!Number.isInteger(cap) || cap < bounds.min || cap > bounds.max) {
+      setAddVolunteerError(`Capacity for ${bounds.label} must be between ${bounds.min} and ${bounds.max}.`)
+      return
+    }
+    setAddVolunteerSaving(true)
+    try {
+      const { data, errors } = await client.models.Volunteer.create({
+        ...(newVolUserId ? { userId: newVolUserId } : {}),
+        name: newVolName.trim(),
+        zone: newVolZone.trim(),
+        vehicleType: newVolVehicle,
+        maxUnitsCapacity: cap,
+        availability: 'available',
+        completedDeliveries: 0,
+        phoneMasked: newVolPhone.trim(),
+      })
+      throwApiErrors(errors)
+      if (!data) throw new Error('AWS did not return the created volunteer profile.')
+      setNotice(`Created volunteer profile for "${data.name}".`)
+      setAddVolunteerOpen(false)
+      setNewVolUserId('')
+      setNewVolName('')
+      setNewVolZone('')
+      setNewVolVehicle('Hatchback')
+      setNewVolCapacity('40')
+      setNewVolPhone('')
+      await refresh()
+    } catch (err) {
+      setAddVolunteerError(toUserFacingError(err, 'Could not create volunteer profile.'))
+    } finally {
+      setAddVolunteerSaving(false)
+    }
+  }
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current
@@ -128,8 +204,6 @@ export function OperationalDeliveryPanel() {
   }, [canReadVolunteerProfiles, canReadShelters])
 
   useEffect(() => {
-    // Starts asynchronous AWS reads; state updates resolve after completion.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh()
     return () => { requestSequence.current += 1 }
   }, [refresh, roleKey, user?.id])
@@ -535,6 +609,11 @@ export function OperationalDeliveryPanel() {
               <CardHeader
                 title="Volunteer Directory"
                 subtitle="Vehicle capacity and availability updates run through the dispatch Lambda"
+                action={
+                  <Button size="sm" variant="outline" onClick={() => void openAddVolunteerModal()}>
+                    Add Volunteer Profile
+                  </Button>
+                }
               />
               <div className="p-5">
                 {volunteers.length === 0 ? (
@@ -690,6 +769,95 @@ export function OperationalDeliveryPanel() {
             ) : null}
           </dl>
         ) : null}
+      </Modal>
+
+      <Modal
+        isOpen={addVolunteerOpen}
+        onClose={() => {
+          if (!addVolunteerSaving) setAddVolunteerOpen(false)
+        }}
+        title="Add Volunteer Profile"
+        subtitle="Creates a Volunteer record in DynamoDB linked to an active Cognito account (if selected)."
+      >
+        <form noValidate onSubmit={(e) => void handleCreateVolunteer(e)} className="space-y-4">
+          {addVolunteerError ? (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+              {addVolunteerError}
+            </div>
+          ) : null}
+          <label className="block text-xs font-medium text-ink">
+            Linked Volunteer User (optional)
+            <select
+              value={newVolUserId}
+              disabled={volunteerUsersLoading}
+              onChange={(e) => {
+                const pickedId = e.target.value
+                setNewVolUserId(pickedId)
+                const picked = volunteerUsers.find((u) => u.id === pickedId)
+                if (picked && !newVolName.trim()) setNewVolName(picked.displayName)
+              }}
+              className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm"
+            >
+              <option value="">Unlinked / assign later</option>
+              {volunteerUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.displayName} ({u.email})
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-xs font-medium text-ink">
+              Volunteer Name *
+              <input required maxLength={120} value={newVolName} onChange={(e) => setNewVolName(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm" />
+            </label>
+            <label className="block text-xs font-medium text-ink">
+              Service Zone / District *
+              <input required maxLength={100} value={newVolZone} onChange={(e) => setNewVolZone(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm" />
+            </label>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-xs font-medium text-ink">
+              Vehicle Type *
+              <select
+                value={newVolVehicle}
+                onChange={(e) => {
+                  const next = e.target.value as VehicleType
+                  setNewVolVehicle(next)
+                  const b = VEHICLE_BOUNDS[next]
+                  if (Number(newVolCapacity) > b.max) setNewVolCapacity(String(b.max))
+                }}
+                className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm"
+              >
+                <option value="ECargoBike">E-cargo bike (1–40)</option>
+                <option value="Hatchback">Hatchback (1–60)</option>
+                <option value="SUV">SUV (1–100)</option>
+                <option value="CargoVan">Cargo van (1–250)</option>
+              </select>
+            </label>
+            <label className="block text-xs font-medium text-ink">
+              Max Units ({VEHICLE_BOUNDS[newVolVehicle].min}–{VEHICLE_BOUNDS[newVolVehicle].max}) *
+              <input
+                required
+                type="number"
+                min={VEHICLE_BOUNDS[newVolVehicle].min}
+                max={VEHICLE_BOUNDS[newVolVehicle].max}
+                step={1}
+                value={newVolCapacity}
+                onChange={(e) => setNewVolCapacity(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm tabular-nums"
+              />
+            </label>
+          </div>
+          <label className="block text-xs font-medium text-ink">
+            Masked Contact Phone *
+            <input required maxLength={32} placeholder="+91 ******3210" value={newVolPhone} onChange={(e) => setNewVolPhone(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm" />
+          </label>
+          <div className="flex items-center justify-end gap-2.5 border-t border-border-warm pt-4">
+            <Button variant="ghost" disabled={addVolunteerSaving} onClick={() => setAddVolunteerOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={addVolunteerSaving}>{addVolunteerSaving ? 'Saving…' : 'Create Profile'}</Button>
+          </div>
+        </form>
       </Modal>
     </div>
   )

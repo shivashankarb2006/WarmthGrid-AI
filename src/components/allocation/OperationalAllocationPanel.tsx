@@ -5,6 +5,7 @@ import { ITEM_CATEGORIES } from '../../data/categories'
 import {
   getAllocationRecommendations,
   listAllOperationalDonations,
+  listAuthorizedAllocations,
   listAuthorizedShelterRequests,
   listAuthorizedShelters,
   listOperationalCentres,
@@ -28,6 +29,7 @@ export function OperationalAllocationPanel() {
   const roleKey = user?.groups.slice().sort().join(',') ?? ''
   const requestSequence = useRef(0)
   const [recommendations, setRecommendations] = useState<Recommendation[]>([])
+  const [allocations, setAllocations] = useState<Awaited<ReturnType<typeof listAuthorizedAllocations>>>([])
   const [inventory, setInventory] = useState<DonationRows>([])
   const [requests, setRequests] = useState<Awaited<ReturnType<typeof listAuthorizedShelterRequests>>>([])
   const [shelters, setShelters] = useState<Awaited<ReturnType<typeof listAuthorizedShelters>>>([])
@@ -44,17 +46,19 @@ export function OperationalAllocationPanel() {
     setLoading(true)
     setError(null)
     setRecommendations([])
+    setAllocations([])
     setInventory([])
     setRequests([])
     setShelters([])
     setCentres([])
     try {
-      const [recommendationRows, donationPage, requestRows, shelterRows, centreRows] = await Promise.all([
+      const [recommendationRows, donationPage, requestRows, shelterRows, centreRows, allocationRows] = await Promise.all([
         getAllocationRecommendations(),
         listAllOperationalDonations({ onlyAvailable: true }),
         listAuthorizedShelterRequests(),
         listAuthorizedShelters(),
         listOperationalCentres(),
+        listAuthorizedAllocations(),
       ])
       if (sequence !== requestSequence.current) return
       setRecommendations(recommendationRows.filter((item): item is Recommendation => Boolean(item)))
@@ -62,6 +66,7 @@ export function OperationalAllocationPanel() {
       setRequests(requestRows.filter((item): item is NonNullable<typeof item> => Boolean(item)))
       setShelters(shelterRows.filter((item): item is NonNullable<typeof item> => Boolean(item)))
       setCentres(centreRows.filter((item): item is NonNullable<typeof item> => Boolean(item)))
+      setAllocations(allocationRows.filter((item): item is NonNullable<typeof item> => Boolean(item)))
     } catch (loadError) {
       if (sequence !== requestSequence.current) return
       setError(toUserFacingError(loadError, 'Unable to load AWS allocation data.'))
@@ -99,6 +104,16 @@ export function OperationalAllocationPanel() {
   const shelterMap = useMemo(() => new Map(shelters.map((item) => [item.id, item])), [shelters])
   const centreMap = useMemo(() => new Map(centres.map((item) => [item.id, item])), [centres])
   const donationMap = useMemo(() => new Map(inventory.map((item) => [item.id, item])), [inventory])
+  const requestMap = useMemo(() => new Map(requests.map((item) => [item.id, item])), [requests])
+
+  const unmatchedRequests = useMemo(
+    () =>
+      requests.filter((req) => {
+        if (req.urgency === 'fulfilled' || req.quantityFulfilled >= req.quantityRequested) return false
+        return !recommendations.some((rec) => rec.requestId === req.id && rec.status === 'suggested')
+      }),
+    [requests, recommendations],
+  )
 
   const supplyVsDemand = useMemo(
     () =>
@@ -239,8 +254,14 @@ export function OperationalAllocationPanel() {
                 <ul className="space-y-3">
                   {recommendations.map((item) => {
                     const donation = donationMap.get(item.donationId)
+                    const request = requestMap.get(item.requestId)
                     const centre = centreMap.get(item.centreId)
                     const shelter = shelterMap.get(item.shelterId)
+                    const availableUnits = donation?.quantityAvailable ?? 0
+                    const requiredGap = request
+                      ? Math.max(0, request.quantityRequested - request.quantityFulfilled)
+                      : item.recommendedUnits
+                    const shortfall = Math.max(0, requiredGap - item.recommendedUnits)
                     const isSelected = selectedRecommendation?.id === item.id
                     return (
                       <li key={item.id}>
@@ -262,6 +283,11 @@ export function OperationalAllocationPanel() {
                                 <div className="flex flex-wrap items-center gap-2">
                                   <Badge tone="teal">{item.category}</Badge>
                                   <Badge tone="amber">Priority Score {item.priorityScore}/100</Badge>
+                                  {shortfall > 0 ? (
+                                    <Badge tone="danger">Partial · {shortfall} short</Badge>
+                                  ) : (
+                                    <Badge tone="forest">Full Coverage</Badge>
+                                  )}
                                 </div>
                                 <h3 className="mt-2.5 text-base font-semibold text-ink">
                                   {centre?.name ?? 'Authorized Centre'} → {shelter?.name ?? 'Authorized Shelter'}
@@ -276,8 +302,22 @@ export function OperationalAllocationPanel() {
                                 </p>
                               </div>
                             </div>
+                            <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                              <div className="rounded-lg border border-border-warm bg-canvas p-2">
+                                <span className="block text-[11px] text-ink-subtle">Available</span>
+                                <span className="font-semibold tabular-nums text-ink">{formatNumber(availableUnits)}</span>
+                              </div>
+                              <div className="rounded-lg border border-border-warm bg-canvas p-2">
+                                <span className="block text-[11px] text-ink-subtle">Required</span>
+                                <span className="font-semibold tabular-nums text-amber-700">{formatNumber(requiredGap)}</span>
+                              </div>
+                              <div className="rounded-lg border border-border-warm bg-canvas p-2">
+                                <span className="block text-[11px] text-ink-subtle">Recommended</span>
+                                <span className="font-semibold tabular-nums text-forest-800">{formatNumber(item.recommendedUnits)}</span>
+                              </div>
+                            </div>
                             <p className="mt-2 text-xs text-ink-muted">
-                              {donation?.quantityAvailable ?? 'Unavailable'} units presently available · {item.rationale}
+                              {item.rationale}
                             </p>
                           </button>
 
@@ -392,6 +432,80 @@ export function OperationalAllocationPanel() {
               </Card>
             </div>
           </div>
+
+          {unmatchedRequests.length > 0 ? (
+            <Card>
+              <CardHeader
+                title={`Insufficient Stock / Unmatched Requests (${unmatchedRequests.length})`}
+                subtitle="Open shelter needs with zero matching available stock in AWS right now"
+              />
+              <ul className="divide-y divide-border-warm px-5 pb-4">
+                {unmatchedRequests.map((req) => {
+                  const shelter = shelterMap.get(req.shelterId)
+                  const remaining = Math.max(0, req.quantityRequested - req.quantityFulfilled)
+                  return (
+                    <li key={req.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                      <div>
+                        <p className="font-medium text-ink">
+                          {req.category} · {shelter?.name ?? 'Authorized Shelter'}
+                        </p>
+                        <p className="text-xs text-ink-muted">
+                          Remaining gap: {formatNumber(remaining)} units · Needed by: {req.neededBy}
+                        </p>
+                      </div>
+                      <Badge tone="danger">Insufficient stock</Badge>
+                    </li>
+                  )
+                })}
+              </ul>
+            </Card>
+          ) : null}
+
+          <Card>
+            <CardHeader
+              title={`Staged Allocation History (${allocations.length})`}
+              subtitle="Persisted allocation records created atomically in Amazon DynamoDB"
+            />
+            {allocations.length === 0 ? (
+              <div className="p-5">
+                <p className="text-sm text-ink-muted">
+                  No allocations have been staged in AWS yet. Once an Admin stages a recommendation above, its delivery link and score breakdown appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] text-left text-sm">
+                  <thead className="border-b border-border-warm bg-surface-muted/60 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
+                    <tr>
+                      <th className="px-4 py-3">Category</th>
+                      <th className="px-4 py-3">Route</th>
+                      <th className="px-4 py-3 text-right">Units</th>
+                      <th className="px-4 py-3 text-right">Score</th>
+                      <th className="px-4 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-warm/80">
+                    {allocations.map((alloc) => (
+                      <tr key={alloc.id}>
+                        <td className="px-4 py-3 font-medium text-ink">{alloc.category}</td>
+                        <td className="px-4 py-3 text-xs text-ink-muted">
+                          {centreMap.get(alloc.centreId)?.name ?? alloc.centreId} →{' '}
+                          {shelterMap.get(alloc.shelterId)?.name ?? alloc.shelterId}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-ink">{formatNumber(alloc.recommendedUnits)}</td>
+                        <td className="px-4 py-3 text-right tabular-nums text-ink-muted">{alloc.priorityScore}/100</td>
+                        <td className="px-4 py-3">
+                          <Badge tone={alloc.status === 'approved' ? 'forest' : alloc.status === 'dismissed' ? 'neutral' : 'amber'}>
+                            {alloc.status}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
         </>
       ) : null}
     </div>

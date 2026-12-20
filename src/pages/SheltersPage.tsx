@@ -21,12 +21,15 @@ import { Modal } from '../components/ui/Modal'
 import { ProgressBar } from '../components/ui/ProgressBar'
 import { ITEM_CATEGORIES } from '../data/categories'
 import {
+  adminListUsers,
+  client,
   editOperationalShelterRequest,
   listAuthorizedShelterRequests,
   listAuthorizedShelters,
+  reassignShelterCoordinator,
   submitOperationalShelterRequest,
 } from '../lib/api'
-import { toUserFacingError } from '../lib/apiErrors'
+import { throwApiErrors, toUserFacingError } from '../lib/apiErrors'
 import type { ItemCategory, Shelter, ShelterRequest, UrgencyLevel } from '../types/domain'
 import {
   parsePositiveInteger,
@@ -118,6 +121,127 @@ export function SheltersPage() {
   const [formError, setFormError] = useState<string | null>(null)
   const [successNotice, setSuccessNotice] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  // Admin-only Shelter creation and coordinator reassignment modals.
+  const [isShelterModalOpen, setIsShelterModalOpen] = useState(false)
+  const [shelterFormError, setShelterFormError] = useState<string | null>(null)
+  const [shelterSaving, setShelterSaving] = useState(false)
+  const [newShelterName, setNewShelterName] = useState('')
+  const [newShelterDistrict, setNewShelterDistrict] = useState('')
+  const [newShelterAddress, setNewShelterAddress] = useState('')
+  const [newShelterOccupancy, setNewShelterOccupancy] = useState('0')
+  const [newShelterCapacity, setNewShelterCapacity] = useState('50')
+  const [newShelterTemp, setNewShelterTemp] = useState('2')
+  const [newShelterContact, setNewShelterContact] = useState('')
+  const [newShelterVerified, setNewShelterVerified] = useState(true)
+
+  const [reassignTarget, setReassignTarget] = useState<Shelter | null>(null)
+  const [coordinatorOptions, setCoordinatorOptions] = useState<Array<{ id: string; displayName: string; email: string }>>([])
+  const [selectedCoordinatorId, setSelectedCoordinatorId] = useState('')
+  const [reassignError, setReassignError] = useState<string | null>(null)
+  const [reassignSaving, setReassignSaving] = useState(false)
+  const [coordinatorsLoading, setCoordinatorsLoading] = useState(false)
+
+  const openReassignModal = async (shelter: Shelter) => {
+    setReassignTarget(shelter)
+    setSelectedCoordinatorId('')
+    setReassignError(null)
+    setCoordinatorsLoading(true)
+    try {
+      const users = await adminListUsers('shelter_coordinator')
+      setCoordinatorOptions(
+        users
+          .filter((item) => item.isActive)
+          .map((item) => ({ id: item.id, displayName: item.displayName, email: item.email })),
+      )
+    } catch (err) {
+      setCoordinatorOptions([])
+      setReassignError(toUserFacingError(err, 'Unable to load shelter coordinator users.'))
+    } finally {
+      setCoordinatorsLoading(false)
+    }
+  }
+
+  const handleCreateShelter = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!isAdmin || shelterSaving) return
+    setShelterFormError(null)
+    const bedCapacity = Number(newShelterCapacity)
+    const currentOccupancy = Number(newShelterOccupancy)
+    const overnightTempC = Number(newShelterTemp)
+    if (
+      !newShelterName.trim() ||
+      !newShelterDistrict.trim() ||
+      !newShelterAddress.trim() ||
+      !newShelterContact.trim()
+    ) {
+      setShelterFormError('Please fill in shelter name, district, address, and contact name.')
+      return
+    }
+    if (!Number.isInteger(bedCapacity) || bedCapacity < 1 || bedCapacity > 10000) {
+      setShelterFormError('Bed capacity must be a whole number between 1 and 10,000.')
+      return
+    }
+    if (!Number.isInteger(currentOccupancy) || currentOccupancy < 0 || currentOccupancy > bedCapacity) {
+      setShelterFormError(`Current occupancy must be a whole number between 0 and ${bedCapacity}.`)
+      return
+    }
+    if (!Number.isFinite(overnightTempC) || overnightTempC < -50 || overnightTempC > 50) {
+      setShelterFormError('Overnight temperature must be between -50°C and 50°C.')
+      return
+    }
+    setShelterSaving(true)
+    try {
+      const { data, errors } = await client.models.Shelter.create({
+        name: newShelterName.trim(),
+        district: newShelterDistrict.trim(),
+        address: newShelterAddress.trim(),
+        currentOccupancy,
+        bedCapacity,
+        overnightTempC,
+        contactName: newShelterContact.trim(),
+        verifiedPartner: newShelterVerified,
+      })
+      throwApiErrors(errors)
+      if (!data) throw new Error('AWS did not return the created shelter record.')
+      setIsShelterModalOpen(false)
+      setNewShelterName('')
+      setNewShelterDistrict('')
+      setNewShelterAddress('')
+      setNewShelterOccupancy('0')
+      setNewShelterCapacity('50')
+      setNewShelterTemp('2')
+      setNewShelterContact('')
+      setNewShelterVerified(true)
+      setSuccessNotice(`Registered shelter "${data.name}". Use Assign Coordinator to link a coordinator account.`)
+      await refreshOperational()
+    } catch (err) {
+      setShelterFormError(toUserFacingError(err, 'Unable to register shelter in AWS.'))
+    } finally {
+      setShelterSaving(false)
+    }
+  }
+
+  const handleReassignSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!isAdmin || !reassignTarget || reassignSaving) return
+    setReassignError(null)
+    setReassignSaving(true)
+    try {
+      const res = await reassignShelterCoordinator({
+        shelterId: reassignTarget.id,
+        newCoordinatorUserId: selectedCoordinatorId || null,
+      })
+      setSuccessNotice(res.message)
+      setReassignTarget(null)
+      setSelectedCoordinatorId('')
+      await refreshOperational()
+    } catch (err) {
+      setReassignError(toUserFacingError(err, 'Coordinator reassignment failed.'))
+    } finally {
+      setReassignSaving(false)
+    }
+  }
 
   const selectedShelterId = shelters.some((shelter) => shelter.id === shelterId)
     ? shelterId
@@ -249,6 +373,19 @@ export function SheltersPage() {
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
               Refresh
             </Button>
+            {isAdmin ? (
+              <Button
+                variant="outline"
+                disabled={loading || Boolean(error)}
+                onClick={() => {
+                  setShelterFormError(null)
+                  setIsShelterModalOpen(true)
+                }}
+              >
+                <Building2 className="h-4 w-4" aria-hidden="true" />
+                Register Shelter
+              </Button>
+            ) : null}
             <Button
               variant="primary"
               disabled={loading || !shelters.length || Boolean(error)}
@@ -357,7 +494,7 @@ export function SheltersPage() {
                         />
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-border-warm/70 pt-2.5 text-xs">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-warm/70 pt-2.5 text-xs">
                         <span className="inline-flex items-center gap-1 font-medium text-forest-700">
                           <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                           {shelter.verifiedPartner ? 'Verified Partner' : 'Partner Shelter'}
@@ -365,6 +502,16 @@ export function SheltersPage() {
                         <span className="font-semibold text-ink">
                           {openCount} open {openCount === 1 ? 'need' : 'needs'}
                         </span>
+                        {isAdmin ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="w-full justify-center border border-border-warm"
+                            onClick={() => void openReassignModal(shelter)}
+                          >
+                            Assign / Reassign Coordinator
+                          </Button>
+                        ) : null}
                       </div>
                     </Card>
                   )
@@ -656,6 +803,112 @@ export function SheltersPage() {
             </Button>
             <Button type="submit" variant="primary" disabled={!shelters.length || isSubmitting}>
               {isSubmitting ? 'Saving to AWS…' : editingRequest ? 'Save Request Changes' : 'Submit Request'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Admin: Register Shelter Modal */}
+      <Modal
+        isOpen={isShelterModalOpen}
+        onClose={() => {
+          if (!shelterSaving) setIsShelterModalOpen(false)
+        }}
+        title="Register Partner Shelter"
+        subtitle="Creates a shelter record in DynamoDB; assign a coordinator next using reassignShelterCoordinator."
+      >
+        <form noValidate onSubmit={(e) => void handleCreateShelter(e)} className="space-y-4">
+          {shelterFormError ? (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+              {shelterFormError}
+            </div>
+          ) : null}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-xs font-medium text-ink">
+              Shelter Name *
+              <input required maxLength={160} value={newShelterName} onChange={(e) => setNewShelterName(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm" />
+            </label>
+            <label className="block text-xs font-medium text-ink">
+              District *
+              <input required maxLength={100} value={newShelterDistrict} onChange={(e) => setNewShelterDistrict(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm" />
+            </label>
+          </div>
+          <label className="block text-xs font-medium text-ink">
+            Full Address *
+            <input required maxLength={240} value={newShelterAddress} onChange={(e) => setNewShelterAddress(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm" />
+          </label>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className="block text-xs font-medium text-ink">
+              Bed Capacity *
+              <input required type="number" min={1} max={10000} step={1} value={newShelterCapacity} onChange={(e) => setNewShelterCapacity(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm tabular-nums" />
+            </label>
+            <label className="block text-xs font-medium text-ink">
+              Occupancy *
+              <input required type="number" min={0} max={10000} step={1} value={newShelterOccupancy} onChange={(e) => setNewShelterOccupancy(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm tabular-nums" />
+            </label>
+            <label className="block text-xs font-medium text-ink">
+              Overnight °C *
+              <input required type="number" min={-50} max={50} step="0.5" value={newShelterTemp} onChange={(e) => setNewShelterTemp(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm tabular-nums" />
+            </label>
+          </div>
+          <label className="block text-xs font-medium text-ink">
+            Site Contact Name *
+            <input required maxLength={120} value={newShelterContact} onChange={(e) => setNewShelterContact(e.target.value)} className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm" />
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-ink">
+            <input type="checkbox" checked={newShelterVerified} onChange={(e) => setNewShelterVerified(e.target.checked)} className="h-4 w-4 accent-forest-700" />
+            Verified partner shelter
+          </label>
+          <div className="flex items-center justify-end gap-2.5 border-t border-border-warm pt-4">
+            <Button variant="ghost" disabled={shelterSaving} onClick={() => setIsShelterModalOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={shelterSaving}>{shelterSaving ? 'Registering…' : 'Register Shelter'}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Admin: Reassign Coordinator Modal */}
+      <Modal
+        isOpen={Boolean(reassignTarget)}
+        onClose={() => {
+          if (!reassignSaving) setReassignTarget(null)
+        }}
+        title={reassignTarget ? `Assign Coordinator · ${reassignTarget.name}` : 'Assign Coordinator'}
+        subtitle="Uses atomic lock/fencing reconciliation in shelter-operations Lambda."
+      >
+        <form onSubmit={(e) => void handleReassignSubmit(e)} className="space-y-4">
+          {reassignError ? (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+              {reassignError}
+            </div>
+          ) : null}
+          {coordinatorsLoading ? (
+            <p role="status" className="text-sm text-ink-muted">Loading Shelter Coordinator profiles…</p>
+          ) : (
+            <label className="block text-xs font-medium text-ink">
+              Coordinator Account
+              <select
+                value={selectedCoordinatorId}
+                onChange={(e) => setSelectedCoordinatorId(e.target.value)}
+                className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm"
+              >
+                <option value="">Unassign coordinator</option>
+                {coordinatorOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.displayName} ({opt.email})
+                  </option>
+                ))}
+              </select>
+              {coordinatorOptions.length === 0 ? (
+                <span className="mt-1 block text-[11px] text-ink-subtle">
+                  No active shelter_coordinator profiles found in DynamoDB yet. Approve a role application and update the user profile role first.
+                </span>
+              ) : null}
+            </label>
+          )}
+          <div className="flex items-center justify-end gap-2.5 border-t border-border-warm pt-4">
+            <Button variant="ghost" disabled={reassignSaving} onClick={() => setReassignTarget(null)}>Cancel</Button>
+            <Button type="submit" disabled={reassignSaving || coordinatorsLoading}>
+              {reassignSaving ? 'Reconciling…' : selectedCoordinatorId ? 'Assign Coordinator' : 'Unassign'}
             </Button>
           </div>
         </form>

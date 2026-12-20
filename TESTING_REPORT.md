@@ -11,8 +11,8 @@
 | Frontend TypeScript | `npx tsc -b --noEmit` | All React/TS modules & MFA challenge types | **PASS** (exit 0) |
 | Backend TypeScript | `npx tsc --noEmit -p amplify/tsconfig.json` | Amplify schema & 10 Lambda handlers | **PASS** (exit 0) |
 | ESLint | `npm.cmd run lint` | Code quality, hooks, and TS lint rules | **PASS** (exit 0, 0 errors/warnings) |
-| Unit / Auth / Synthesis / Regression Tests | `node --test tests/*.test.mjs` (+ targeted re-run) | 84 tests across 9 test files (incl. 18 MFA + 4 finalization regressions) | **PASS — 84/84** (`74` passed in full suite run + `10/10` passed in targeted re-run after fixing 2 test mocks and handler ordering) |
-| Production Build | `npm.cmd run build` | Vite 8 Rolldown bundle & asset check | **PASS** (`890ms`; `index-DgM-qOYE.js` `131.45 kB` / `22.83 kB` gzip) |
+| Unit / Auth / Synthesis / Regression Tests | `node --test tests/*.test.mjs` | 84 tests across 9 test files (incl. 18 MFA + 4 finalization regressions) | **PASS — 84/84** (`11.02s`) |
+| Production Build | `npm.cmd run build` | Vite 8 Rolldown bundle & asset check | **PASS** (`716ms`; `index-CrALHdKj.js` `131.76 kB` / `22.87 kB` gzip) |
 | Production Dependency Audit | `npm.cmd audit --omit=dev` | Runtime dependencies | **PASS — 0 vulnerabilities** |
 | Secret & Demo Bundle Scan | Node scan across `dist/` (46 files) & source | Keys, account IDs, Gmail literals, `DEMO_*` constants | **PASS — 0 matches** |
 
@@ -48,5 +48,28 @@
 ## Public Endpoint & Responsive Verification (`2026-12-20`, Pre-Job 4 Audit + Job `4` Deploy)
 
 - **Pre-Job 4 headless browser audit (all 5 requested viewports):** Verified `1920×1080`, `1366×768`, `768×1024`, `390×844`, and `360×800` across `/`, `/login` (incl. reload), `/register` (incl. reload), `/confirm`, `/donations → /login`, and `/nonexistent-qa-route`. Result: **HTTP 200, `0` console errors, `0` failed requests (`>= 400`), `0` broken images**. Discovered 2 header layout defects on `/` (`768×1024` brand tagline overlapping `"Problem"` nav link; `360×800` `"AI"` badge clipping near `"Sign In"`).
-- **Job `4` live deployment & HTTP verification:** Fixed both header defects (`lg:flex` nav, `xl:` tagline, compact `BrandMark`, `shrink-0` link), deployed manual ZIP **job `4`** (`SUCCEED`, `294,570` bytes, `46` entries), and verified `curl.exe -sI` returns **HTTP 200** (`Last-Modified: Sun, 20 Dec 2026 10:08:22 GMT`) with `HSTS`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy`. *(Post-deploy automated browser re-check was canceled by the user before completion; contract assertions pass in `tests/finalization-regressions.test.mjs`.)*
+- **Job `5` live deployment & HTTP verification:** Fixed both header defects (`lg:flex` nav, `xl:` tagline, compact `BrandMark`, `shrink-0` link), added Admin Shelter/Volunteer onboarding UI and enhanced Smart Allocation explainability, deployed manual ZIP **job `5`** (`SUCCEED`, `298,100` bytes, `46` entries), and verified `curl.exe -sI` returns **HTTP 200** with `HSTS`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy`.
 - **Authenticated browser verification:** Donor flow was manually verified earlier by the project owner; live Admin multi-entity, Volunteer, Shelter Coordinator, and real Email/SMS OTP MFA sign-in tests remain pending manual sign-in and AWS SES/SMS setup.
+
+## Manual 4-Role End-to-End Test Procedure (Pending Volunteer & Coordinator Accounts)
+
+Run these steps once dedicated Cognito test accounts exist in `Admins`, `Donors`, `ShelterCoordinators`, and `Volunteers` (never invent credentials or commit PII):
+
+1. **Admin (`/admin`, `/admin/centres`, `/shelters`, `/deliveries`, `/allocation`, `/admin/applications`):**
+   - Sign in → confirm redirect to `/admin`.
+   - Open `/admin/centres` → confirm centre capacity bar and status update cleanly when editing `capacityMax >= capacityUsed`.
+   - Open `/shelters` → click **Register Shelter** (create a test shelter) → click **Assign / Reassign Coordinator** → link an active `shelter_coordinator` user (verify `ownershipVersion` increments via Lambda).
+   - Open `/deliveries` → click **Add Volunteer Profile** → link an active `volunteer` user within vehicle bounds (`ECargoBike` 1–40, `Hatchback` 1–60, `SUV` 1–100, `CargoVan` 1–250).
+2. **Donor (`/dashboard`, `/donations`, `/support`, `/notifications`, `/profile`):**
+   - Sign in → confirm redirect to `/dashboard`.
+   - Open `/donations` → verify collection centres load without `adminUserId` errors → register a donation → verify it appears in Overview, History, and Tracking after reload, and test `Cancel` on an unallocated batch (confirm capacity releases).
+3. **Shelter Coordinator (`/dashboard`, `/shelters`, `/inventory`, `/deliveries`):**
+   - Sign in → confirm only assigned shelters appear on `/shelters` (no other shelters).
+   - Submit a supply request (confirm blank `notes` is blocked inline) → edit quantity/notes → open `/inventory` and verify individual donor names remain masked server-side.
+4. **Admin Allocation → Volunteer Assignment → Completion (`/allocation`, `/deliveries`):**
+   - As Admin on `/allocation` → confirm Available / Required / Recommended / Shortfall cards, Insufficient Stock panel, and explainability weights match DynamoDB → click **Stage Allocation** → confirm record moves into **Staged Allocation History** and creates a `pending` delivery.
+   - As Admin on `/deliveries` → assign an available volunteer with sufficient capacity → verify delivery status flips to `assigned`.
+   - As Volunteer on `/deliveries` → click **View Manifest** (confirm `getMyAssignedDeliveryManifest` returns pickup centre & destination shelter addresses without coordinator/donor PII) → click **Confirm Delivery Complete** → confirm status becomes `completed`, centre `capacityUsed` decrements, and volunteer availability returns to `available`.
+5. **Cross-Role Negative Checks:**
+   - As Donor, confirm `/admin` and `/allocation` are blocked.
+   - As Volunteer, confirm calling `getMyAssignedDeliveryManifest` for another volunteer's delivery ID returns `Unauthorized`.

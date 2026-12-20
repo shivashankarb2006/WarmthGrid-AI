@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" role="img" aria-labelledby="title desc">
+  <title id="title">WarmthGrid AI AWS Architecture Diagram</title>
+  <desc id="desc">React SPA on AWS Amplify Hosting connecting to Amazon Cognito and AWS AppSync GraphQL, with direct authorized DynamoDB reads and 34 Lambda data sources feeding 9 AppSync Lambdas plus 1 Cognito post-confirmation trigger across 13 DynamoDB tables. SES and SMS remain inactive sandboxes.</desc>
+  <defs>
+    <style>
+      .bg { fill: #FAF8F4; }
+      .panel { fill: #FFFFFF; stroke: #D8E0DA; stroke-width: 1.5; rx: 14; }
+      .panel-dashed { fill: #FFFBEB; stroke: #D97706; stroke-width: 1.5; stroke-dasharray: 6 5; rx: 14; }
+      .box-forest { fill: #EEF5F1; stroke: #1B4332; stroke-width: 2; rx: 12; }
+      .box-teal { fill: #EDF5F6; stroke: #2A646F; stroke-width: 2; rx: 12; }
+      .box-amber { fill: #FFFBEB; stroke: #B45309; stroke-width: 1.8; rx: 12; }
+      .box-muted { fill: #F3EFE6; stroke: #596961; stroke-width: 1.5; rx: 12; }
+      .title { font: 700 26px "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif; fill: #17241E; }
+      .subtitle { font: 400 13px "Inter", "Segoe UI", system-ui, sans-serif; fill: #4E5E56; }
+      .h { font: 700 14px "Inter", "Segoe UI", system-ui, sans-serif; fill: #17241E; }
+      .s { font: 500 11.5px "Inter", "Segoe UI", system-ui, sans-serif; fill: #4E5E56; }
+      .tiny { font: 600 10px "Inter", "Segoe UI", system-ui, sans-serif; fill: #596961; letter-spacing: 0.04em; }
+      .lbl { font: 600 10.5px "Inter", "Segoe UI", system-ui, sans-serif; fill: #1B4332; }
+      .lbl-warn { font: 600 10.5px "Inter", "Segoe UI", system-ui, sans-serif; fill: #92400E; }
+      .arrow { stroke: #1B4332; stroke-width: 2; fill: none; marker-end: url(#arr); }
+      .arrow-teal { stroke: #2A646F; stroke-width: 2; fill: none; marker-end: url(#arrTeal); }
+      .arrow-dashed { stroke: #B45309; stroke-width: 1.6; stroke-dasharray: 5 4; fill: none; marker-end: url(#arrAmber); }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B4332"/>
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2A646F"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="680" class="bg"/>
+  <text x="40" y="48" class="title">WarmthGrid AI — AWS Amplify Gen 2 Architecture</text>
+  <text x="40" y="70" class="subtitle">Region: ap-south-1 (Mumbai) · Public IDs/URLs omitted · Showing actual AppSync direct vs. Lambda resolver paths</text>
+
+  <!-- Row 1: Users + Amplify Hosting -->
+  <rect x="40" y="102" width="230" height="106" class="box-muted"/>
+  <text x="60" y="128" class="tiny">USERS &amp; ROLES</text>
+  <text x="60" y="152" class="h">React 19 + TypeScript SPA</text>
+  <text x="60" y="172" class="s">Donors · Admins</text>
+  <text x="60" y="189" class="s">Shelter Coordinators · Volunteers</text>
+
+  <rect x="330" y="102" width="270" height="106" class="box-forest"/>
+  <text x="350" y="128" class="tiny">HOSTING &amp; EDGE</text>
+  <text x="350" y="152" class="h">AWS Amplify Hosting</text>
+  <text x="350" y="172" class="s">Static CDN · HTTPS · SPA Rewrite (200)</text>
+  <text x="350" y="189" class="s">HSTS · X-Frame-Options · nosniff</text>
+
+  <path d="M 270 155 L 326 155" class="arrow"/>
+  <text x="275" y="146" class="lbl">HTTPS</text>
+
+  <!-- Row 2: Cognito + AppSync -->
+  <rect x="40" y="268" width="280" height="142" class="box-teal"/>
+  <text x="60" y="294" class="tiny">AUTHENTICATION &amp; RBAC</text>
+  <text x="60" y="318" class="h">Amazon Cognito User Pool</text>
+  <text x="60" y="339" class="s">Tier: ESSENTIALS · Recovery: verified_email</text>
+  <text x="60" y="357" class="s">Groups: Admins, Donors,</text>
+  <text x="60" y="374" class="s">ShelterCoordinators, Volunteers</text>
+  <text x="60" y="394" class="s">MFA: OFF (frontend UI ready)</text>
+
+  <rect x="390" y="256" width="470" height="164" class="panel"/>
+  <text x="410" y="282" class="tiny">GRAPHQL API BOUNDARY (DEFAULT: USERPOOL AUTH)</text>
+  <text x="410" y="305" class="h">AWS AppSync GraphQL API · 40 VTL Pipeline Guards</text>
+  <text x="410" y="324" class="s">34 filter guards + 6 immutable mutation input guards (incl. Donation)</text>
+
+  <rect x="410" y="338" width="205" height="64" class="box-muted"/>
+  <text x="424" y="362" class="h">Direct Model Resolvers</text>
+  <text x="424" y="381" class="s">Authorized reads &amp; Admin CRUD</text>
+  <text x="424" y="395" class="s">Minimal selectionSet projections</text>
+
+  <rect x="635" y="338" width="205" height="64" class="box-teal"/>
+  <text x="649" y="362" class="h">34 Lambda Data Sources</text>
+  <text x="649" y="381" class="s">Mutations &amp; masked/scoped</text>
+  <text x="649" y="395" class="s">operational queries</text>
+
+  <!-- Arrows from SPA to Cognito & AppSync -->
+  <path d="M 155 208 L 155 264" class="arrow-teal"/>
+  <text x="163" y="242" class="lbl">SRP / JWT</text>
+  <path d="M 465 208 L 465 252" class="arrow"/>
+  <text x="474" y="236" class="lbl">GraphQL + JWT</text>
+  <path d="M 320 330 L 386 330" class="arrow-teal"/>
+  <text x="326" y="321" class="lbl">claims</text>
+
+  <!-- Row 3: Lambdas -->
+  <rect x="40" y="472" width="280" height="100" class="box-amber"/>
+  <text x="60" y="497" class="tiny">COGNITO TRIGGER (1 OF 10 LAMBDAS)</text>
+  <text x="60" y="520" class="h">post-confirmation (nodejs22.x)</text>
+  <text x="60" y="540" class="s">Idempotent User profile (bare sub)</text>
+  <text x="60" y="557" class="s">Assigns Donors group only</text>
+
+  <rect x="570" y="472" width="330" height="156" class="box-forest"/>
+  <text x="590" y="497" class="tiny">TRUSTED WORKFLOWS (9 OF 10 LAMBDAS · NODEJS22.X)</text>
+  <text x="590" y="520" class="h">AWS Lambda Functions</text>
+  <text x="590" y="541" class="s">• donation-operations · allocation-engine</text>
+  <text x="590" y="559" class="s">• dispatch-delivery · shelter-operations</text>
+  <text x="590" y="577" class="s">• role-applications · user-operations</text>
+  <text x="590" y="595" class="s">• support-operations · notification-operations</text>
+  <text x="590" y="613" class="s">• activity-feed (sanitized chronological feed)</text>
+
+  <!-- Arrows Cognito->postConfirmation, Direct->DDB, LambdaDS->Lambdas -->
+  <path d="M 155 410 L 155 468" class="arrow-teal"/>
+  <text x="163" y="446" class="lbl">ConfirmSignUp</text>
+  <path d="M 738 402 L 738 468" class="arrow-teal"/>
+  <text x="746" y="442" class="lbl">Invoke</text>
+
+  <!-- DynamoDB -->
+  <rect x="358" y="472" width="184" height="156" class="box-forest"/>
+  <text x="376" y="497" class="tiny">PERSISTENCE</text>
+  <text x="376" y="520" class="h">Amazon DynamoDB</text>
+  <text x="376" y="542" class="s">13 PAY_PER_REQUEST tables</text>
+  <text x="376" y="560" class="s">Exact GSIs · No Scans</text>
+  <text x="376" y="578" class="s">Optimistic conditions</text>
+  <text x="376" y="596" class="s">TransactWriteItems</text>
+  <text x="376" y="614" class="s">(Least-privilege IAM)</text>
+
+  <path d="M 455 402 L 455 468" class="arrow"/>
+  <text x="462" y="442" class="lbl">Direct read</text>
+  <path d="M 320 526 L 354 526" class="arrow"/>
+  <path d="M 570 550 L 546 550" class="arrow"/>
+
+  <!-- Role approval back to Cognito -->
+  <path d="M 900 500 L 926 500 L 926 656 L 20 656 L 20 350 L 36 350" class="arrow-dashed"/>
+  <text x="360" y="649" class="lbl-warn">role-applications (Admin-approved Volunteers / ShelterCoordinators only)</text>
+
+  <!-- Inactive / Sandbox panel -->
+  <rect x="936" y="102" width="224" height="230" class="panel-dashed"/>
+  <text x="956" y="128" class="tiny">INACTIVE / SANDBOX ONLY</text>
+  <text x="956" y="152" class="h">Not Enabled in Production</text>
+
+  <rect x="954" y="168" width="188" height="66" class="box-amber"/>
+  <text x="968" y="191" class="h">Amazon SES</text>
+  <text x="968" y="209" class="s">Sandbox · 0 verified senders</text>
+  <text x="968" y="224" class="s">Email status: skipped_unconfigured</text>
+
+  <rect x="954" y="248" width="188" height="68" class="box-amber"/>
+  <text x="968" y="271" class="h">SNS / End User Messaging</text>
+  <text x="968" y="289" class="s">Sandbox · $1/mo cap · No role</text>
+  <text x="968" y="304" class="s">India TRAI/DLT pending</text>
+
+  <path d="M 900 572 L 1048 572 L 1048 336" class="arrow-dashed"/>
+  <text x="945" y="562" class="lbl-warn">Future optional</text>
+
+  <!-- Legend -->
+  <rect x="936" y="366" width="224" height="148" class="panel"/>
+  <text x="956" y="392" class="tiny">KEY DESIGN NOTES</text>
+  <text x="956" y="416" class="s">• Rule-based allocation</text>
+  <text x="956" y="434" class="s">  (no runtime ML / LLM)</text>
+  <text x="956" y="456" class="s">• Bare Cognito sub ownership</text>
+  <text x="956" y="476" class="s">• Zero secrets in client bundle</text>
+  <text x="956" y="496" class="s">• Current AWS spend: ~$0/mo</text>
+</svg>

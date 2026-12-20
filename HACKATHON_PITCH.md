@@ -19,7 +19,7 @@ Every winter, generous donors give coats, blankets, and thermal kits while shelt
 
 ## Our Solution
 
-WarmthGrid AI is a secure, full-stack winter-relief coordination platform powered by React, TypeScript, and AWS Amplify Gen 2. It unifies donation intake, shelter requests, explainable rule-based matching, volunteer dispatch, in-app notifications, and support conversations inside one responsive, role-aware application.
+WarmthGrid AI is an AWS-powered winter-relief coordination platform connecting donors, collection centres, shelters and volunteers through a unified donation, inventory and delivery management system. Built with React, TypeScript, and AWS Amplify Gen 2, it unifies donation intake, shelter onboarding and requests, explainable rule-based matching (with Available/Required/Recommended/Shortfall visibility and Staged Allocation History), volunteer dispatch, delivery manifests, in-app notifications, and support conversations inside one responsive, role-aware application.
 
 ---
 
@@ -49,7 +49,7 @@ The serverless AWS Amplify Gen 2 architecture scales horizontally on `PAY_PER_RE
 - Verified Amazon SES sender identity and production access for outbound email notifications and Cognito Email OTP MFA (User Pool is already on `ESSENTIALS` tier; frontend challenge handling is deployed and ready).
 - SNS/End User Messaging SMS configuration (IAM role, India DLT/sender-ID compliance, sandbox exit) for optional SMS OTP MFA.
 - Live weather API ingestion for automated cold-snap urgency scoring.
-- Mobile-friendly QR handoff confirmation, optional GPS tracking, Admin Shelter/Volunteer onboarding UI, and historical time-series impact analytics.
+- Mobile-friendly QR handoff confirmation, optional GPS tracking, and historical time-series impact analytics.
 - Collection-centre active/archived lifecycle status and optional Cognito MFA enforcement for Admins.
 
 *Honest note: No beneficiary counts or quantified delivery savings are claimed until supported by real operational data.*

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { MessageSquare, RefreshCw, Search, Send } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge, type BadgeTone } from '../components/ui/Badge'
@@ -81,18 +81,28 @@ export function AdminSupportPage() {
   const [replyBody, setReplyBody] = useState('')
   const [replyBusy, setReplyBusy] = useState(false)
 
+  const ticketsSequence = useRef(0)
+  const threadSequence = useRef(0)
+
   const loadTickets = useCallback(async () => {
+    const seq = ++ticketsSequence.current
     setLoading(true)
     setError(null)
     try {
-      const [rows, adminRows] = await Promise.all([
+      const [ticketsOutcome, adminsOutcome] = await Promise.allSettled([
         adminListSupportRequests({
           status: statusFilter || undefined,
           category: categoryFilter || undefined,
         }),
-        adminListUsers('admin').catch(() => []),
+        adminListUsers('admin'),
       ])
-      const safe: TicketRow[] = rows
+      if (seq !== ticketsSequence.current) return
+      if (ticketsOutcome.status === 'rejected') {
+        setTickets([])
+        setError(toUserFacingError(ticketsOutcome.reason, 'Could not load support queue.'))
+        return
+      }
+      const safe: TicketRow[] = ticketsOutcome.value
         .filter((r): r is NonNullable<typeof r> => Boolean(r))
         .map((r) => ({
           id: r.id,
@@ -107,23 +117,28 @@ export function AdminSupportPage() {
           lastMessageAt: r.lastMessageAt,
         }))
       setTickets(safe)
-      setAdmins(
-        adminRows
-          .filter((a): a is NonNullable<typeof a> => Boolean(a))
-          .map((a) => ({ id: a.id, displayName: a.displayName })),
-      )
-    } catch (err) {
-      setError(toUserFacingError(err, 'Could not load support queue.'))
+      if (adminsOutcome.status === 'fulfilled') {
+        setAdmins(
+          adminsOutcome.value
+            .filter((a): a is NonNullable<typeof a> => Boolean(a))
+            .map((a) => ({ id: a.id, displayName: a.displayName })),
+        )
+      } else {
+        setAdmins([])
+        setNotice('Support queue loaded, but admin assignee list could not be fetched.')
+      }
     } finally {
-      setLoading(false)
+      if (seq === ticketsSequence.current) setLoading(false)
     }
   }, [statusFilter, categoryFilter])
 
   const loadThread = useCallback(async (ticketId: string) => {
+    const seq = ++threadSequence.current
     setThreadLoading(true)
     setError(null)
     try {
       const conv = await getSupportConversation(ticketId)
+      if (seq !== threadSequence.current) return
       const ticket: TicketRow = {
         id: conv.ticket.id,
         requesterUserId: conv.ticket.requesterUserId,
@@ -151,9 +166,10 @@ export function AdminSupportPage() {
           })),
       )
     } catch (err) {
+      if (seq !== threadSequence.current) return
       setError(toUserFacingError(err, 'Could not load conversation thread.'))
     } finally {
-      setThreadLoading(false)
+      if (seq === threadSequence.current) setThreadLoading(false)
     }
   }, [])
 

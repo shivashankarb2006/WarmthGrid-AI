@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, RefreshCw } from 'lucide-react'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
@@ -33,8 +33,11 @@ export function AdminActivityPage() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const requestSequence = useRef(0)
+
   const loadFeed = useCallback(
     async (token?: string, append = false) => {
+      const sequence = ++requestSequence.current
       if (append) setLoadingMore(true)
       else {
         setLoading(true)
@@ -48,6 +51,7 @@ export function AdminActivityPage() {
           limit: 30,
           nextToken: token,
         })
+        if (sequence !== requestSequence.current) return
         const safe: FeedRow[] = (page?.items ?? [])
           .filter((r): r is NonNullable<typeof r> => Boolean(r))
           .map((r) => ({
@@ -61,10 +65,14 @@ export function AdminActivityPage() {
         setItems((prev) => (append ? [...prev, ...safe] : safe))
         setNextToken(page?.nextToken ?? null)
       } catch (err) {
+        if (sequence !== requestSequence.current) return
+        if (!append) setItems([])
         setError(toUserFacingError(err, 'Could not load activity feed.'))
       } finally {
-        setLoading(false)
-        setLoadingMore(false)
+        if (sequence === requestSequence.current) {
+          setLoading(false)
+          setLoadingMore(false)
+        }
       }
     },
     [typeFilter],
@@ -110,6 +118,14 @@ export function AdminActivityPage() {
         >
           <p className="font-semibold">Could not load activity feed</p>
           <p className="mt-1 text-xs">{error}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            onClick={() => void loadFeed()}
+          >
+            Retry
+          </Button>
         </div>
       ) : null}
 

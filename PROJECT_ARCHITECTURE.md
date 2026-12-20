@@ -2,7 +2,9 @@
 
 ## System Overview
 
-WarmthGrid AI is a React + TypeScript single-page application hosted on AWS Amplify Hosting and backed by AWS Amplify Gen 2 in `ap-south-1`. Amazon Cognito authenticates users and supplies RBAC group claims; AWS AppSync provides the GraphQL boundary with field-level authorization and custom VTL pipeline guards; AWS Lambda runs trusted transactional workflows; Amazon DynamoDB stores operational, audit, support, and notification records.
+WarmthGrid AI is an AWS-powered winter-relief coordination platform connecting donors, collection centres, shelters and volunteers through a unified donation, inventory and delivery management system. See [AWS_ARCHITECTURE.md](AWS_ARCHITECTURE.md) and the editable vector diagram at [docs/diagrams/warmthgrid-aws-architecture.svg](docs/diagrams/warmthgrid-aws-architecture.svg) for exact direct AppSync→DynamoDB vs. Lambda resolver paths.
+
+Hosted on AWS Amplify Hosting and backed by AWS Amplify Gen 2 in `ap-south-1`. Amazon Cognito authenticates users and supplies RBAC group claims; AWS AppSync provides the GraphQL boundary with field-level authorization and 40 custom VTL pipeline guards; AWS Lambda runs trusted transactional workflows; Amazon DynamoDB stores operational, audit, support, and notification records.
 
 ```mermaid
 flowchart TB
@@ -104,4 +106,4 @@ Verified read-only on `2026-12-20`:
 - 10/10 application Lambda functions on `nodejs22.x` (`8` updated on `2026-12-20T10:22Z`); **40 AppSync VTL pipeline guards** (`34` filter + `6` immutable mutation input guards) wired across 19 CloudFormation stacks.
 - Cognito User Pool: `ESSENTIALS` tier, `MfaConfiguration: OFF`, `EmailSendingAccount: COGNITO_DEFAULT`, `AccountRecoverySetting: 1:verified_email`, `DeletionProtection: INACTIVE`, `4` users (`3` confirmed with verified emails, `1` unconfirmed, `1` unverified phone number; `Admins: 1`, `Donors: 3`, `Volunteers: 0`, `ShelterCoordinators: 0`).
 - SES (`ap-south-1`): sandbox (`ProductionAccessEnabled: false`, `EnforcementStatus: HEALTHY`, `200`/day quota, `1`/sec, `0` verified sender identities, `0` configuration sets, `BOUNCE`/`COMPLAINT` suppression enabled). SNS & End User Messaging SMS (`ap-south-1`): sandbox (`$1` monthly cap, `0` verified destination numbers, no Cognito SMS IAM role).
-- Static frontend live on AWS Amplify Hosting (`ap-south-1`, deployment job `4`, compatible with `MFA: OFF` and ready for `OPTIONAL` Email/SMS MFA once AWS prerequisites are approved).
+- Static frontend live on AWS Amplify Hosting (`ap-south-1`, deployment job `5`, compatible with `MFA: OFF` and ready for `OPTIONAL` Email/SMS MFA once AWS prerequisites are approved).

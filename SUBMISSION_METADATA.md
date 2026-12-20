@@ -34,7 +34,7 @@
 
 Publicly deployed and technically tested:
 - AWS Amplify Gen 2 backend deployed (`13/13` DynamoDB tables `ACTIVE`, `10/10` application Lambdas deployed, `34` AppSync Lambda data sources, `4` Cognito groups).
-- Public frontend live at `https://main.d1mulxif115bss.amplifyapp.com` (job `4`, verified HTTP `200` + security headers; `getMyAssignedDeliveryManifest` modal & responsive header fixes deployed).
+- Public frontend live at `https://main.d1mulxif115bss.amplifyapp.com` (job `5`, verified HTTP `200` + security headers; `getMyAssignedDeliveryManifest` modal, Admin Shelter/Volunteer onboarding, enhanced Allocation explainability, and responsive header fixes deployed).
 - Frontend/backend TypeScript, ESLint, `84/84` automated tests, production build, and `npm audit --omit=dev` (`0` vulnerabilities) all PASS.
 - Cognito MFA frontend (`EMAIL` / `SMS` / selection / setup / masked OTP / 60s cooldown / phone verification / MFA preferences) deployed safely; server-side MFA remains `OFF` pending SES/SMS prerequisites and India DLT compliance.
 - Authenticated **Donor** flow manually verified; **Admin** collection-centre creation manually verified.

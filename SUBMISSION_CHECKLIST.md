@@ -25,8 +25,8 @@
 - [x] AWS Amplify Hosting app deployed in `ap-south-1` via manual prebuilt `dist/` ZIP (no GitHub push required, no domain purchased).
 - [x] SPA fallback rewrite (`200 → /index.html`) configured for client-side routes.
 - [x] Security headers configured (`HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
-- [x] Live public URL verified (job `4`, HTTP `200`, all 5 security headers; pre-job 4 `1920`/`1366`/`768`/`390`/`360` responsive audit uncovered 2 header issues now fixed in job `4`).
-- [x] Cognito MFA frontend (`EMAIL` / `SMS` / selection / setup / masked OTP / 60s cooldown / phone verification / MFA preferences) deployed safely to existing Amplify Hosting app (job `4`) with honest server-disabled status while Cognito `MfaConfiguration` remains `OFF`.
+- [x] Live public URL verified (job `5`, HTTP `200`, all 5 security headers; pre-job 4 `1920`/`1366`/`768`/`390`/`360` responsive audit uncovered 2 header issues fixed in job `4` and retained in job `5`).
+- [x] Cognito MFA frontend (`EMAIL` / `SMS` / selection / setup / masked OTP / 60s cooldown / phone verification / MFA preferences) deployed safely to existing Amplify Hosting app (job `5`) with honest server-disabled status while Cognito `MfaConfiguration` remains `OFF`.
 - [ ] Complete AWS SES sender verification + production access (Email OTP) and SNS/End User Messaging SMS setup (SMS OTP) before enabling `OPTIONAL` MFA in production.
 
 ## 4. Authentication & Authorization
@@ -39,9 +39,10 @@
 ## 5. Documentation & Pitch Materials
 - [x] `README.md` refreshed with live URL and accurate deployed state (no internal AWS IDs).
 - [x] `PROJECT_ARCHITECTURE.md` refreshed with Mermaid diagram, 13 models, and 10 Lambdas.
+- [x] `AWS_ARCHITECTURE.md` and editable SVG diagram (`docs/diagrams/warmthgrid-aws-architecture.svg`) created with 15–20s narration and exact direct-DDB vs. Lambda paths.
 - [x] `DEPLOYMENT_GUIDE.md` maintained (manual hosting steps, SES personal-Gmail guide & prod-access draft, India DLT/SMS plan & IAM role template, DeletionProtection note).
 - [x] `SECURITY_OVERVIEW.md` maintained (auth/data isolation, MFA controls, SES suppression check, bundle scan, dependency audit).
-- [x] `TESTING_REPORT.md` maintained (80/80 automated + live AWS + role matrix).
+- [x] `TESTING_REPORT.md` maintained (84/84 automated + live AWS + role matrix + manual 4-role test procedure).
 - [x] `HACKATHON_DEMO.md` updated with timestamped `< 3:00` YouTube demo script and 5–7 minute runbook.
 - [x] `HACKATHON_PITCH.md` updated (innovations, achievements, 80 tests, impact, and roadmap).
 - [x] `docs/architecture.md` aligned with live deployed state.
@@ -58,5 +59,5 @@
 - Outbound email via SES inactive (sandbox mode, no verified sender); in-app notifications & support active.
 - No live GPS telemetry, SMS/push alerts, QR sign-off, or live weather API integration.
 - No collection-centre inactive/archived enum status (`open` / `near_capacity` only).
-- `getMyAssignedDeliveryManifest` is now wired in the Deliveries UI (`View Manifest` modal); Admin Shelter/Volunteer creation UI (`reassignShelterCoordinator` helper is wired in `src/lib/api.ts`) remains pending.
+- `getMyAssignedDeliveryManifest` UI modal, Admin `Shelter` creation + `reassignShelterCoordinator`, and Admin `Volunteer` profile creation are now wired; collection-centre archive status remains pending.
 - Dev-only transitive advisories exist in Amplify CLI/CDK tooling (not bundled into `dist/`); runtime deps have 0 vulnerabilities.
