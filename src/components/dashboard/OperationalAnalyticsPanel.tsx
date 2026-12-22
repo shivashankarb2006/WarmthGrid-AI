@@ -8,8 +8,9 @@ import {
   Truck,
   Users,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../app/useAuth'
+import { useWarmthGrid } from '../../app/useWarmthGrid'
 import {
   listAllOperationalDonations,
   listAuthorizedAllocations,
@@ -46,7 +47,21 @@ const SLICE_COLORS = [
 
 export function OperationalAnalyticsPanel() {
   const { user } = useAuth()
-  const isAdmin = user?.groups.includes('Admins') ?? false
+  const {
+    isDemoDataMode,
+    isDevAuthBypassDemo,
+    dataSourceVersion,
+    demoDataLoaded,
+    donations: demoDonations,
+    requests: demoRequests,
+    allocations: demoAllocations,
+    deliveries: demoDeliveries,
+    volunteers: demoVolunteers,
+    resetDemoState,
+  } = useWarmthGrid()
+
+  const isAdmin = (user?.groups.includes('Admins') ?? false) || (isDevAuthBypassDemo && !user)
+
   const [metrics, setMetrics] = useState<AnalyticsMetric[]>([])
   const [categorySlices, setCategorySlices] = useState<DonutSlice[]>([])
   const [deliveryBars, setDeliveryBars] = useState<BarDatum[]>([])
@@ -59,6 +74,69 @@ export function OperationalAnalyticsPanel() {
   const [unavailableSources, setUnavailableSources] = useState<string[]>([])
   const requestSequence = useRef(0)
 
+  const demoComputed = useMemo(() => {
+    if (!isDemoDataMode || !demoDataLoaded || !isAdmin) return null
+    const activeInventory = demoDonations.filter((row) => row.status !== 'cancelled')
+    const cancelledCount = demoDonations.length - activeInventory.length
+    const totalUnits = activeInventory.reduce((sum, row) => sum + row.quantityTotal, 0)
+    const availableUnits = activeInventory.reduce((sum, row) => sum + row.quantityAvailable, 0)
+    const requested = demoRequests.reduce((sum, row) => sum + row.quantityRequested, 0)
+    const staged = demoRequests.reduce((sum, row) => sum + row.quantityFulfilled, 0)
+    const pending = demoDeliveries.filter((row) => row.status === 'pending').length
+    const assigned = demoDeliveries.filter((row) => row.status === 'assigned').length
+    const completed = demoDeliveries.filter((row) => row.status === 'completed').length
+
+    const categories = new Map<string, number>()
+    for (const row of activeInventory) {
+      categories.set(row.category, (categories.get(row.category) ?? 0) + row.quantityTotal)
+    }
+
+    return {
+      metrics: [
+        { label: 'Donation Batches (DEMO)', value: formatNumber(activeInventory.length), detail: cancelledCount > 0 ? `Active sample (${cancelledCount} cancelled)` : 'Active DEMO donation batches', tone: 'forest' as const, icon: HeartHandshake },
+        { label: 'Units Donated (DEMO)', value: formatNumber(totalUnits), detail: 'Sample total (excludes cancelled)', tone: 'forest' as const, icon: PackageCheck },
+        { label: 'Units Available (DEMO)', value: formatNumber(availableUnits), detail: 'Unallocated sample stock on hand', tone: 'teal' as const, icon: PackageCheck },
+        { label: 'Shelter Requests (DEMO)', value: formatNumber(demoRequests.length), detail: `${formatNumber(Math.max(0, requested - staged))} sample units remaining`, tone: 'amber' as const, icon: Building2 },
+        { label: 'Units Staged (DEMO)', value: formatNumber(staged), detail: `Of ${formatNumber(requested)} sample units requested`, tone: 'teal' as const, icon: ClipboardList },
+        { label: 'Staged Allocations (DEMO)', value: formatNumber(demoAllocations.filter((row) => row.status === 'approved').length), detail: `${formatNumber(demoAllocations.length)} total sample records`, tone: 'teal' as const, icon: PackageCheck },
+        { label: 'Simulated Complete (DEMO)', value: formatNumber(completed), detail: `${pending} pending · ${assigned} assigned (no real runs)`, tone: 'forest' as const, icon: Truck },
+        { label: 'Demo Volunteers', value: formatNumber(demoVolunteers.length), detail: `${demoVolunteers.filter((row) => row.availability === 'available').length} available in sample`, tone: 'teal' as const, icon: Users },
+      ],
+      categorySlices: [...categories.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([label, value], idx) => ({
+          label,
+          value,
+          color: SLICE_COLORS[idx % SLICE_COLORS.length],
+        })),
+      deliveryBars: demoDeliveries.length > 0
+        ? [
+            { label: 'Simulated Complete (DEMO)', value: completed, tone: 'forest' as const },
+            { label: 'Assigned / Simulated Transit', value: assigned, tone: 'teal' as const },
+            { label: 'Pending Dispatch', value: pending, tone: 'amber' as const },
+          ]
+        : [],
+      volunteerBars: [...demoVolunteers]
+        .sort((a, b) => b.completedDeliveries - a.completedDeliveries)
+        .slice(0, 8)
+        .map((vol, idx) => ({
+          label: `${vol.name} (${vol.vehicleType})`,
+          value: vol.completedDeliveries,
+          secondaryLabel: `${vol.zone} · simulated`,
+          tone: (idx % 3 === 0 ? 'forest' : idx % 3 === 1 ? 'teal' : 'amber') as 'forest' | 'teal' | 'amber',
+        })),
+    }
+  }, [
+    isDemoDataMode,
+    demoDataLoaded,
+    isAdmin,
+    demoDonations,
+    demoRequests,
+    demoAllocations,
+    demoDeliveries,
+    demoVolunteers,
+  ])
+
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current
     setMetrics([])
@@ -70,7 +148,7 @@ export function OperationalAnalyticsPanel() {
     setVolunteersLoaded(false)
     setErrors([])
     setUnavailableSources([])
-    if (!isAdmin) {
+    if (!isAdmin || isDemoDataMode) {
       setLoading(false)
       return
     }
@@ -218,34 +296,51 @@ export function OperationalAnalyticsPanel() {
     setUnavailableSources(failed.map((source) => source.key))
     setErrors(failed.map((source) => `${source.key}: ${source.error}`))
     setLoading(false)
-  }, [isAdmin])
+  }, [isAdmin, isDemoDataMode])
 
   useEffect(() => {
-    // Starts authorized read-only queries; results update state asynchronously.
+    // Starts authorized read-only queries in Live AWS Mode only.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh()
     return () => { requestSequence.current += 1 }
-  }, [refresh, user?.id])
+  }, [refresh, user?.id, isDemoDataMode, dataSourceVersion])
 
   if (!isAdmin) return null
 
+  const effectiveLoading = isDemoDataMode ? !demoDataLoaded : loading
+  const activeMetrics = isDemoDataMode ? (demoComputed?.metrics ?? []) : metrics
+  const activeSlices = isDemoDataMode ? (demoComputed?.categorySlices ?? []) : categorySlices
+  const activeDeliveryBars = isDemoDataMode ? (demoComputed?.deliveryBars ?? []) : deliveryBars
+  const activeVolunteerBars = isDemoDataMode ? (demoComputed?.volunteerBars ?? []) : volunteerBars
+  const activeInventoryLoaded = isDemoDataMode ? demoDataLoaded : inventoryLoaded
+  const activeDeliveriesLoaded = isDemoDataMode ? demoDataLoaded : deliveriesLoaded
+  const activeVolunteersLoaded = isDemoDataMode ? demoDataLoaded : volunteersLoaded
+  const activeErrors = isDemoDataMode ? [] : errors
+
   return (
-    <div className="space-y-6" aria-label="Live AWS analytics">
+    <div className="space-y-6" aria-label={isDemoDataMode ? 'DEMO sample analytics' : 'Live AWS analytics'}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-ink-muted">
-          Computed live from persisted AWS records. Failed sources are shown as unavailable and never reported as zero.
+          {isDemoDataMode
+            ? 'Computed dynamically from isolated DEMO sample records. No real-world deliveries are claimed.'
+            : 'Computed live from persisted AWS records. Failed sources are shown as unavailable and never reported as zero.'}
         </p>
-        <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Refresh Metrics
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => (isDemoDataMode ? resetDemoState() : void refresh())}
+          disabled={effectiveLoading}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${effectiveLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {isDemoDataMode ? 'Reset Demo Data' : 'Refresh Metrics'}
         </Button>
       </div>
 
-      {errors.length > 0 ? (
+      {activeErrors.length > 0 ? (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
           <p className="font-semibold">Some AWS analytics sources could not be loaded</p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-rose-800">
-            {errors.map((message) => (
+            {activeErrors.map((message) => (
               <li key={message}>{message}</li>
             ))}
           </ul>
@@ -257,11 +352,11 @@ export function OperationalAnalyticsPanel() {
         </div>
       ) : null}
 
-      {loading ? (
+      {effectiveLoading ? (
         <LoadingSkeleton variant="cards" rows={3} />
-      ) : metrics.length > 0 ? (
+      ) : activeMetrics.length > 0 ? (
         <section aria-label="Operational summary metrics" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {metrics.map((metric) => {
+          {activeMetrics.map((metric) => {
             const Icon = metric.icon
             return (
               <StatCard
@@ -275,36 +370,44 @@ export function OperationalAnalyticsPanel() {
             )
           })}
         </section>
-      ) : errors.length === 0 ? (
+      ) : activeErrors.length === 0 ? (
         <EmptyState
           title="No AWS operational records yet"
           description="Totals will populate automatically once collection centres, donations, requests, and deliveries exist."
         />
       ) : null}
 
-      {!loading ? (
+      {!effectiveLoading ? (
         <section className="grid gap-6 lg:grid-cols-12">
           <Card className="lg:col-span-6">
             <CardHeader
-              title="Donations by Winter Category"
-              subtitle="Distribution of persisted donation batch totals"
+              title={isDemoDataMode ? 'Donations by Winter Category (DEMO)' : 'Donations by Winter Category'}
+              subtitle={
+                isDemoDataMode
+                  ? 'Distribution of sample DEMO donation batch totals'
+                  : 'Distribution of persisted donation batch totals'
+              }
             />
             <div className="p-5">
-              {!inventoryLoaded ? (
+              {!activeInventoryLoaded ? (
                 <p className="text-sm text-rose-800">
                   Donation inventory metrics are currently unavailable.
                 </p>
-              ) : categorySlices.length > 0 ? (
+              ) : activeSlices.length > 0 ? (
                 <DonutChart
-                  slices={categorySlices}
-                  centerLabel="Total Units"
-                  ariaLabel="Persisted donated winter units by category"
+                  slices={activeSlices}
+                  centerLabel={isDemoDataMode ? 'DEMO Units' : 'Total Units'}
+                  ariaLabel={
+                    isDemoDataMode
+                      ? 'Sample donated winter units by category'
+                      : 'Persisted donated winter units by category'
+                  }
                 />
               ) : (
                 <EmptyState
                   icon={<HeartHandshake className="h-5 w-5" />}
                   title="No donation records yet"
-                  description="Category distribution appears once donations are registered in AWS."
+                  description="Category distribution appears once donations are registered."
                 />
               )}
             </div>
@@ -312,16 +415,20 @@ export function OperationalAnalyticsPanel() {
 
           <Card className="lg:col-span-6">
             <CardHeader
-              title="Delivery Queue Mix"
-              subtitle="Current status breakdown of persisted AWS deliveries"
+              title={isDemoDataMode ? 'Delivery Queue Mix (DEMO)' : 'Delivery Queue Mix'}
+              subtitle={
+                isDemoDataMode
+                  ? 'Simulated sample delivery status breakdown (zero pre-seeded completions)'
+                  : 'Current status breakdown of persisted AWS deliveries'
+              }
             />
             <div className="p-5">
-              {!deliveriesLoaded ? (
+              {!activeDeliveriesLoaded ? (
                 <p className="text-sm text-rose-800">
                   Delivery status metrics are currently unavailable.
                 </p>
-              ) : deliveryBars.length > 0 ? (
-                <CategoryBarChart items={deliveryBars} unitSuffix="deliveries" />
+              ) : activeDeliveryBars.length > 0 ? (
+                <CategoryBarChart items={activeDeliveryBars} unitSuffix="deliveries" />
               ) : (
                 <EmptyState
                   icon={<Truck className="h-5 w-5" />}
@@ -334,25 +441,29 @@ export function OperationalAnalyticsPanel() {
         </section>
       ) : null}
 
-      {!loading ? (
+      {!effectiveLoading ? (
         <Card>
           <CardHeader
-            title="Volunteer Contributions"
-            subtitle="Completed AWS delivery runs per volunteer profile"
+            title={isDemoDataMode ? 'Volunteer Simulation Runs (DEMO)' : 'Volunteer Contributions'}
+            subtitle={
+              isDemoDataMode
+                ? 'Starts at 0 simulated completed deliveries — no real-world runs claimed'
+                : 'Completed AWS delivery runs per volunteer profile'
+            }
             action={<Users className="h-4 w-4 text-ink-subtle" aria-hidden="true" />}
           />
           <div className="p-5">
-            {!volunteersLoaded ? (
+            {!activeVolunteersLoaded ? (
               <p className="text-sm text-rose-800">
                 Volunteer contribution metrics are currently unavailable.
               </p>
-            ) : volunteerBars.length > 0 ? (
-              <CategoryBarChart items={volunteerBars} unitSuffix="runs" />
+            ) : activeVolunteerBars.length > 0 ? (
+              <CategoryBarChart items={activeVolunteerBars} unitSuffix="runs" />
             ) : (
               <EmptyState
                 icon={<Users className="h-5 w-5" />}
                 title="No volunteer profiles yet"
-                description="Completed delivery totals appear once approved volunteers have profiles in AWS."
+                description="Completed delivery totals appear once approved volunteers have profiles."
               />
             )}
           </div>
@@ -362,10 +473,9 @@ export function OperationalAnalyticsPanel() {
       <div className="flex items-start gap-2.5 rounded-2xl border border-border-warm bg-canvas p-4 text-xs leading-relaxed text-ink-muted">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden="true" />
         <p>
-          These metrics reflect current stored AWS operational state only.
-          Historical date-range trend charts, average turnaround metrics,
-          estimated beneficiary counts, and CSV/PDF reporting exports are not
-          currently implemented in the backend API.
+          {isDemoDataMode
+            ? 'DEMO Mode displays dynamically computed sample totals strictly from in-memory records. No fake historical trends, beneficiary estimates, or real-world completed deliveries are claimed.'
+            : 'These metrics reflect current stored AWS operational state only. Historical date-range trend charts, average turnaround metrics, estimated beneficiary counts, and CSV/PDF reporting exports are not currently implemented in the backend API.'}
         </p>
       </div>
     </div>

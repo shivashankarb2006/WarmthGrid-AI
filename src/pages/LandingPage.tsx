@@ -280,7 +280,7 @@ export function LandingPage() {
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-teal-600" aria-hidden="true" />
-                No fabricated metrics or mock operational records
+                Live AWS by default; optional isolated Demo Mode clearly labelled
               </span>
             </div>
           </div>
@@ -453,9 +453,10 @@ export function LandingPage() {
                 Transparent Operational Capabilities
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-                Every operational number shown after sign-in reflects authorized
+                Every operational number in Live AWS Mode reflects authorized
                 AWS records. Where no records exist yet, pages display clean
-                empty states rather than fabricated figures.
+                empty states. An optional in-memory Demo Data Mode displays
+                clearly labelled DEMO sample records without touching AWS.
               </p>
 
               <ul className="mt-5 space-y-3 text-sm">

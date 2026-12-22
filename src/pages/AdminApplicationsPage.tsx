@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge, type BadgeTone } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { Modal } from '../components/ui/Modal'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { listRoleApplications, reviewRoleApplication } from '../lib/api'
 import { toUserFacingError } from '../lib/apiErrors'
 import type { RoleApplication, RoleApplicationStatus, RoleApplicationType } from '../types/roleApplication'
@@ -43,6 +45,7 @@ function parseHistory(raw: string): Array<{ status?: string; timestamp?: string;
 }
 
 export function AdminApplicationsPage() {
+  const { isDemoDataMode, dataSourceVersion, setDataSourceMode } = useWarmthGrid()
   const [records, setRecords] = useState<RoleApplication[]>([])
   const [type, setType] = useState<RoleApplicationType | ''>('')
   const [status, setStatus] = useState<RoleApplicationStatus | ''>('')
@@ -55,7 +58,37 @@ export function AdminApplicationsPage() {
   const [rejectionReason, setRejectionReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
-  useEffect(() => { let active = true; void Promise.resolve().then(() => { if (active) { setLoading(true); setError('') }; return listRoleApplications({ applicationType: type || undefined, status: status || undefined }) }).then((data) => { if (active) setRecords(data as RoleApplication[]) }).catch((cause: unknown) => { if (active) setError(toUserFacingError(cause, 'Applications could not be loaded.')) }).finally(() => { if (active) setLoading(false) }); return () => { active = false } }, [type, status, reload])
+  useEffect(() => {
+    if (isDemoDataMode) return
+    let active = true
+    void Promise.resolve()
+      .then(() => {
+        if (active) {
+          setLoading(true)
+          setError('')
+        }
+        return listRoleApplications({
+          applicationType: type || undefined,
+          status: status || undefined,
+        })
+      })
+      .then((data) => {
+        if (active) setRecords(data as RoleApplication[])
+      })
+      .catch((cause: unknown) => {
+        if (active)
+          setError(toUserFacingError(cause, 'Applications could not be loaded.'))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [isDemoDataMode, dataSourceVersion, type, status, reload])
+  if (isDemoDataMode) {
+    return <div className="space-y-5"><PageHeader title="Role Applications" description="Review access requests in Live AWS Mode." badgeLabel="DEMO · Live Action Paused" badgeTone="amber" /><DemoModePausedCard featureName="Role Applications Review" onSwitchToLive={() => setDataSourceMode('live')} /></div>
+  }
   async function review(decision: 'UnderReview' | 'Approve' | 'Reject') {
     if (!selected || busy) return
     if (decision === 'Reject' && !rejectionReason.trim()) {

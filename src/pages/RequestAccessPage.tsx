@@ -4,7 +4,9 @@ import { PageHeader } from '../components/layout/PageHeader'
 import { Button } from '../components/ui/Button'
 import { isLocalDemoMode } from '../app/demoMode'
 import { useAuth } from '../app/useAuth'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { useRoleApplications } from '../app/RoleApplicationsContext'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { submitRoleApplication } from '../lib/api'
 import type { RoleApplicationInput, RoleApplicationType } from '../types/roleApplication'
 
@@ -35,6 +37,7 @@ const shelterFields = [
 
 export function RequestAccessPage() {
   const demo = isLocalDemoMode()
+  const { isDemoDataMode, setDataSourceMode } = useWarmthGrid()
   const { user } = useAuth()
   const { addDemoApplication } = useRoleApplications()
   const [type, setType] = useState<RoleApplicationType | null>(null)
@@ -119,6 +122,13 @@ export function RequestAccessPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The application could not be submitted. Please retry.')
     } finally { setBusy(false) }
+  }
+
+  if (isDemoDataMode && !demo) {
+    return <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader title="Request Access" description="Apply to participate as a Volunteer or Shelter Coordinator. Approval is reviewed by a WarmthGrid administrator." badgeLabel="DEMO · Live Action Paused" badgeTone="amber" />
+      <DemoModePausedCard featureName="Role Access Requests" onSwitchToLive={() => setDataSourceMode('live')} />
+    </div>
   }
 
   return <div className="mx-auto max-w-4xl space-y-6">

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Megaphone, RefreshCw, Search, Shield, UserCheck, UserX } from 'lucide-react'
 import { useAuth } from '../app/useAuth'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card, CardHeader } from '../components/ui/Card'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { EmptyState } from '../components/ui/EmptyState'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { Modal } from '../components/ui/Modal'
@@ -34,6 +36,7 @@ const ROLE_LABELS: Record<string, string> = {
 
 export function AdminUsersPage() {
   const { user: currentUser } = useAuth()
+  const { isDemoDataMode, dataSourceVersion, setDataSourceMode } = useWarmthGrid()
   const [users, setUsers] = useState<UserRow[]>([])
   const [roleFilter, setRoleFilter] = useState('')
   const [query, setQuery] = useState('')
@@ -50,6 +53,12 @@ export function AdminUsersPage() {
   const [announceError, setAnnounceError] = useState<string | null>(null)
 
   const loadUsers = useCallback(async () => {
+    if (isDemoDataMode) {
+      setUsers([])
+      setError(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -73,7 +82,7 @@ export function AdminUsersPage() {
     } finally {
       setLoading(false)
     }
-  }, [roleFilter])
+  }, [isDemoDataMode, roleFilter])
 
   useEffect(() => {
     let active = true
@@ -83,7 +92,7 @@ export function AdminUsersPage() {
     return () => {
       active = false
     }
-  }, [loadUsers])
+  }, [loadUsers, dataSourceVersion])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -163,6 +172,23 @@ export function AdminUsersPage() {
     } finally {
       setAnnounceBusy(false)
     }
+  }
+
+  if (isDemoDataMode) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="User Management"
+          description="Inspect and manage Cognito-backed user accounts in Live AWS Mode."
+          badgeLabel="DEMO · Live Action Paused"
+          badgeTone="amber"
+        />
+        <DemoModePausedCard
+          featureName="User Management"
+          onSwitchToLive={() => setDataSourceMode('live')}
+        />
+      </div>
+    )
   }
 
   return (

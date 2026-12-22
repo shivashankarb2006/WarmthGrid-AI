@@ -1,6 +1,7 @@
 import { CheckCircle2, Clock, FileText, Info, RefreshCw, Truck } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../app/useAuth'
+import { useWarmthGrid } from '../../app/useWarmthGrid'
 import {
   adminListUsers,
   assignOperationalDelivery,
@@ -15,7 +16,8 @@ import {
   unassignOperationalDelivery,
 } from '../../lib/api'
 import { throwApiErrors, toUserFacingError } from '../../lib/apiErrors'
-import type { DeliveryStatus } from '../../types/domain'
+import type { DeliveryStatus, Volunteer } from '../../types/domain'
+import { scopeDemoStateForActor } from '../../utils/demoOperations'
 import { deliveryStatusLabelMap } from '../../utils/formatters'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -39,6 +41,20 @@ const VEHICLE_BOUNDS: Record<VehicleType, { min: number; max: number; label: str
   CargoVan: { min: 1, max: 250, label: 'Cargo van' },
 }
 
+function toVehicleEnum(raw: string): VehicleType {
+  if (raw === 'Cargo Van' || raw === 'CargoVan') return 'CargoVan'
+  if (raw === 'E-Cargo Bike' || raw === 'ECargoBike') return 'ECargoBike'
+  if (raw === 'SUV') return 'SUV'
+  return 'Hatchback'
+}
+
+function toDemoVehicleLabel(raw: VehicleType): Volunteer['vehicleType'] {
+  if (raw === 'CargoVan') return 'Cargo Van'
+  if (raw === 'ECargoBike') return 'E-Cargo Bike'
+  if (raw === 'SUV') return 'SUV'
+  return 'Hatchback'
+}
+
 const DELIVERY_BADGE: Record<DeliveryStatus, 'amber' | 'teal' | 'forest'> = {
   pending: 'amber',
   assigned: 'teal',
@@ -53,12 +69,32 @@ const STEPS: { key: DeliveryStatus; label: string }[] = [
 
 export function OperationalDeliveryPanel() {
   const { user } = useAuth()
-  const isAdmin = user?.groups.includes('Admins') ?? false
-  const isVolunteer = user?.groups.includes('Volunteers') ?? false
-  const isCoordinator = user?.groups.includes('ShelterCoordinators') ?? false
+  const {
+    isDemoDataMode,
+    isDevAuthBypassDemo,
+    dataSourceVersion,
+    demoDataLoaded,
+    centres: demoCentres,
+    donations: demoDonations,
+    shelters: demoShelters,
+    requests: demoRequests,
+    volunteers: demoVolunteers,
+    deliveries: demoDeliveries,
+    allocations: demoAllocations,
+    activities: demoActivities,
+    assignVolunteerToDelivery: assignDemoVolunteer,
+    unassignDemoDelivery,
+    updateDemoVolunteer,
+    completeDelivery: completeDemoDelivery,
+    resetDemoState,
+  } = useWarmthGrid()
+  const groups = useMemo(() => user?.groups ?? [], [user])
+  const isAdmin = groups.includes('Admins') || (isDevAuthBypassDemo && !user)
+  const isVolunteer = groups.includes('Volunteers')
+  const isCoordinator = groups.includes('ShelterCoordinators')
   const canReadVolunteerProfiles = isAdmin || isVolunteer
   const canReadShelters = isAdmin || isCoordinator
-  const roleKey = user?.groups.slice().sort().join(',') ?? ''
+  const roleKey = groups.slice().sort().join(',')
   const requestSequence = useRef(0)
   const [deliveries, setDeliveries] = useState<DeliveryRows>([])
   const [volunteers, setVolunteers] = useState<VolunteerRows>([])
@@ -90,6 +126,7 @@ export function OperationalDeliveryPanel() {
   const [addVolunteerSaving, setAddVolunteerSaving] = useState(false)
 
   const openAddVolunteerModal = async () => {
+    if (!isAdmin || isDemoDataMode) return
     setAddVolunteerOpen(true)
     setAddVolunteerError(null)
     setVolunteerUsersLoading(true)
@@ -110,7 +147,7 @@ export function OperationalDeliveryPanel() {
 
   const handleCreateVolunteer = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!isAdmin || addVolunteerSaving) return
+    if (!isAdmin || isDemoDataMode || addVolunteerSaving) return
     setAddVolunteerError(null)
     const bounds = VEHICLE_BOUNDS[newVolVehicle]
     const cap = Number(newVolCapacity)
@@ -154,6 +191,15 @@ export function OperationalDeliveryPanel() {
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current
+    if (isDemoDataMode) {
+      setLoading(false)
+      setLoadError(null)
+      setDeliveries([])
+      setVolunteers([])
+      setCentreNames(new Map())
+      setShelterNames(new Map())
+      return
+    }
     setLoading(true)
     setLoadError(null)
     try {
@@ -201,12 +247,91 @@ export function OperationalDeliveryPanel() {
     } finally {
       if (sequence === requestSequence.current) setLoading(false)
     }
-  }, [canReadVolunteerProfiles, canReadShelters])
+  }, [isDemoDataMode, canReadVolunteerProfiles, canReadShelters])
 
   useEffect(() => {
     void refresh()
     return () => { requestSequence.current += 1 }
-  }, [refresh, roleKey, user?.id])
+  }, [refresh, roleKey, user?.id, isDemoDataMode, dataSourceVersion])
+
+  const demoScoped = useMemo(() => {
+    if (!isDemoDataMode || !demoDataLoaded) {
+      return null
+    }
+    const scoped = scopeDemoStateForActor(
+      {
+        centres: demoCentres,
+        donations: demoDonations,
+        shelters: demoShelters,
+        requests: demoRequests,
+        volunteers: demoVolunteers,
+        deliveries: demoDeliveries,
+        allocations: demoAllocations,
+        activities: demoActivities,
+      },
+      { groups, isDevBypassPreview: isDevAuthBypassDemo && !user },
+    )
+    const cNames = new Map(demoCentres.map((item) => [item.id, item.name]))
+    const sNames = new Map(demoShelters.map((item) => [item.id, item.name]))
+    return {
+      deliveries: scoped.deliveries.map((item) => ({
+        id: item.id,
+        trackingCode: item.trackingCode,
+        centreId: item.centreId,
+        shelterId: item.shelterId,
+        requestId: item.requestId ?? null,
+        allocationId: item.allocationId ?? null,
+        category: item.category,
+        quantity: item.quantity,
+        volunteerId: item.volunteerId ?? null,
+        status: item.status,
+        distanceKm: item.distanceKm,
+        scheduledWindow: item.scheduledWindow,
+        updatedAtLabel: item.updatedAt,
+        notes: item.notes ?? null,
+      })) as DeliveryRows,
+      volunteers: scoped.volunteers.map((item) => ({
+        id: item.id,
+        name: item.name,
+        zone: item.zone,
+        vehicleType: toVehicleEnum(item.vehicleType),
+        maxUnitsCapacity: item.maxUnitsCapacity,
+        availability: item.availability,
+        completedDeliveries: item.completedDeliveries,
+        phoneMasked: item.phoneMasked,
+        activeDeliveryId: item.activeDeliveryId ?? null,
+      })) as VolunteerRows,
+      centreNames: cNames,
+      shelterNames: sNames,
+    }
+  }, [
+    isDemoDataMode,
+    demoDataLoaded,
+    demoCentres,
+    demoDonations,
+    demoShelters,
+    demoRequests,
+    demoVolunteers,
+    demoDeliveries,
+    demoAllocations,
+    demoActivities,
+    groups,
+    isDevAuthBypassDemo,
+    user,
+  ])
+
+  const activeDeliveries = useMemo(
+    () => (isDemoDataMode ? (demoScoped?.deliveries ?? []) : deliveries),
+    [isDemoDataMode, demoScoped, deliveries],
+  )
+  const activeVolunteers = useMemo(
+    () => (isDemoDataMode ? (demoScoped?.volunteers ?? []) : volunteers),
+    [isDemoDataMode, demoScoped, volunteers],
+  )
+  const activeCentreNames = isDemoDataMode ? (demoScoped?.centreNames ?? new Map<string, string>()) : centreNames
+  const activeShelterNames = isDemoDataMode ? (demoScoped?.shelterNames ?? new Map<string, string>()) : shelterNames
+  const effectiveLoading = isDemoDataMode ? !demoDataLoaded : loading
+  const effectiveLoadError = isDemoDataMode ? null : loadError
 
   const runAction = async (
     id: string,
@@ -236,6 +361,33 @@ export function OperationalDeliveryPanel() {
     setManifestError(null)
     setManifest(null)
     try {
+      if (isDemoDataMode) {
+        const delivery = demoDeliveries.find((d) => d.id === deliveryId)
+        const pickup = delivery ? demoCentres.find((c) => c.id === delivery.centreId) : undefined
+        const dest = delivery ? demoShelters.find((s) => s.id === delivery.shelterId) : undefined
+        if (!delivery || !pickup || !dest) {
+          setManifestError('DEMO delivery manifest could not be found in local state.')
+          return
+        }
+        setManifest({
+          deliveryId: delivery.id,
+          trackingCode: delivery.trackingCode,
+          status: delivery.status,
+          category: delivery.category,
+          quantity: delivery.quantity,
+          distanceKm: delivery.distanceKm,
+          scheduledWindow: delivery.scheduledWindow,
+          updatedAtLabel: delivery.updatedAt,
+          pickupCentreName: pickup.name,
+          pickupCentreAddress: pickup.address,
+          pickupCentreDistrict: pickup.district,
+          destinationShelterName: dest.name,
+          destinationAddress: dest.address,
+          destinationDistrict: dest.district,
+          notes: delivery.notes ?? 'DEMO manifest — no real-world delivery has occurred.',
+        } as DeliveryManifest)
+        return
+      }
       const data = await getMyAssignedDeliveryManifest(deliveryId)
       setManifest(data)
     } catch (err) {
@@ -248,34 +400,44 @@ export function OperationalDeliveryPanel() {
   }
 
   const volunteerById = useMemo(
-    () => new Map(volunteers.map((volunteer) => [volunteer.id, volunteer])),
-    [volunteers],
+    () => new Map(activeVolunteers.map((volunteer) => [volunteer.id, volunteer])),
+    [activeVolunteers],
   )
 
   const counts = useMemo(
     () => ({
-      all: deliveries.length,
-      pending: deliveries.filter((d) => d.status === 'pending').length,
-      assigned: deliveries.filter((d) => d.status === 'assigned').length,
-      completed: deliveries.filter((d) => d.status === 'completed').length,
+      all: activeDeliveries.length,
+      pending: activeDeliveries.filter((d) => d.status === 'pending').length,
+      assigned: activeDeliveries.filter((d) => d.status === 'assigned').length,
+      completed: activeDeliveries.filter((d) => d.status === 'completed').length,
     }),
-    [deliveries],
+    [activeDeliveries],
   )
 
   const filteredDeliveries = useMemo(
-    () => deliveries.filter((d) => statusFilter === 'all' || d.status === statusFilter),
-    [deliveries, statusFilter],
+    () => activeDeliveries.filter((d) => statusFilter === 'all' || d.status === statusFilter),
+    [activeDeliveries, statusFilter],
   )
 
   return (
-    <div className="space-y-6" aria-label="AWS delivery and volunteer operations">
+    <div
+      className="space-y-6"
+      aria-label={isDemoDataMode ? 'DEMO delivery and volunteer operations' : 'AWS delivery and volunteer operations'}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-ink-muted">
-          Only records authorized for your Cognito role are shown. All state transitions execute through AWS Lambda transactions.
+          {isDemoDataMode
+            ? 'Showing isolated DEMO sample runs scoped to your role. No real-world deliveries occurred and nothing is sent to AWS.'
+            : 'Only records authorized for your Cognito role are shown. All state transitions execute through AWS Lambda transactions.'}
         </p>
-        <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Refresh Data
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => (isDemoDataMode ? resetDemoState() : void refresh())}
+          disabled={effectiveLoading}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${effectiveLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {isDemoDataMode ? 'Reset Demo Data' : 'Refresh Data'}
         </Button>
       </div>
 
@@ -298,39 +460,39 @@ export function OperationalDeliveryPanel() {
         </div>
       ) : null}
 
-      {loadError ? (
+      {effectiveLoadError ? (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
           <p className="font-semibold">Unable to load delivery or volunteer records</p>
-          <p className="mt-1 text-xs">{loadError}</p>
+          <p className="mt-1 text-xs">{effectiveLoadError}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={() => void refresh()}>
             Retry
           </Button>
         </div>
       ) : null}
 
-      {loading ? (
+      {effectiveLoading ? (
         <LoadingSkeleton variant="cards" rows={3} />
-      ) : !loadError ? (
+      ) : !effectiveLoadError ? (
         <>
           <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
               label="Pending Dispatch"
               value={counts.pending}
-              hint="Staged at centres, awaiting courier"
+              hint={isDemoDataMode ? 'Staged sample load (DEMO)' : 'Staged at centres, awaiting courier'}
               icon={<Clock className="h-5 w-5" />}
               tone="amber"
             />
             <StatCard
               label="Assigned"
               value={counts.assigned}
-              hint="Active volunteer delivery"
+              hint={isDemoDataMode ? 'Simulated volunteer assignment' : 'Active volunteer delivery'}
               icon={<Truck className="h-5 w-5" />}
               tone="teal"
             />
             <StatCard
-              label="Completed"
+              label={isDemoDataMode ? 'Simulated Complete' : 'Completed'}
               value={counts.completed}
-              hint="Confirmed delivered in AWS"
+              hint={isDemoDataMode ? 'Local simulation only (0 seeded)' : 'Confirmed delivered in AWS'}
               icon={<CheckCircle2 className="h-5 w-5" />}
               tone="forest"
             />
@@ -338,8 +500,9 @@ export function OperationalDeliveryPanel() {
               <div className="flex items-start gap-2.5 text-xs text-ink-muted">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden="true" />
                 <p>
-                  Live GPS telemetry, SMS/push alerts, and QR sign-off are not
-                  yet implemented.
+                  {isDemoDataMode
+                    ? 'DEMO mode contains zero real-world completed deliveries. Completing a run updates local memory only.'
+                    : 'Live GPS telemetry, SMS/push alerts, and QR sign-off are not yet implemented.'}
                 </p>
               </div>
             </Card>
@@ -347,8 +510,12 @@ export function OperationalDeliveryPanel() {
 
           <Card>
             <CardHeader
-              title="Authorized Deliveries"
-              subtitle="Track delivery progression from Pending through Completed"
+              title={isDemoDataMode ? 'Sample Deliveries (DEMO)' : 'Authorized Deliveries'}
+              subtitle={
+                isDemoDataMode
+                  ? 'Simulated dispatch progression (Pending → Assigned → Simulated Complete)'
+                  : 'Track delivery progression from Pending through Completed'
+              }
               action={
                 <div role="group" aria-label="Filter deliveries by status" className="flex flex-wrap gap-1.5">
                   {(
@@ -356,7 +523,7 @@ export function OperationalDeliveryPanel() {
                       { value: 'all', label: `All (${counts.all})` },
                       { value: 'pending', label: `Pending (${counts.pending})` },
                       { value: 'assigned', label: `Assigned (${counts.assigned})` },
-                      { value: 'completed', label: `Completed (${counts.completed})` },
+                      { value: 'completed', label: isDemoDataMode ? `Simulated (${counts.completed})` : `Completed (${counts.completed})` },
                     ] as const
                   ).map((tab) => (
                     <button
@@ -377,17 +544,17 @@ export function OperationalDeliveryPanel() {
               }
             />
             <div className="p-5">
-              {deliveries.length === 0 ? (
+              {activeDeliveries.length === 0 ? (
                 <EmptyState
                   icon={<Truck className="h-6 w-6" />}
                   title="No delivery records yet"
-                  description="Deliveries appear here once an administrator stages an allocation in AWS."
+                  description="Deliveries appear here once an administrator stages an allocation."
                 />
               ) : filteredDeliveries.length === 0 ? (
                 <EmptyState
                   icon={<Truck className="h-6 w-6" />}
                   title="No deliveries match this status"
-                  description="Switch the status filter to inspect other authorized deliveries."
+                  description="Switch the status filter to inspect other deliveries."
                   actionLabel="Show All"
                   onAction={() => setStatusFilter('all')}
                 />
@@ -406,19 +573,22 @@ export function OperationalDeliveryPanel() {
                         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                           <div className="space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2">
+                              {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
                               <span className="rounded-lg bg-surface-muted px-2 py-0.5 font-mono text-xs font-semibold text-ink">
                                 {delivery.trackingCode}
                               </span>
                               <Badge tone={DELIVERY_BADGE[delivery.status]} dot>
-                                {deliveryStatusLabelMap[delivery.status]}
+                                {isDemoDataMode && delivery.status === 'completed'
+                                  ? 'Simulated Complete'
+                                  : deliveryStatusLabelMap[delivery.status]}
                               </Badge>
                               <Badge tone="neutral">
                                 {delivery.quantity} {delivery.category}
                               </Badge>
                             </div>
                             <p className="text-xs text-ink-muted">
-                              {centreNames.get(delivery.centreId) ?? `Centre ${delivery.centreId}`} →{' '}
-                              {shelterNames.get(delivery.shelterId) ?? `Shelter ${delivery.shelterId}`} ·{' '}
+                              {activeCentreNames.get(delivery.centreId) ?? `Centre ${delivery.centreId}`} →{' '}
+                              {activeShelterNames.get(delivery.shelterId) ?? `Shelter ${delivery.shelterId}`} ·{' '}
                               {delivery.scheduledWindow}
                             </p>
                             <p className="text-xs text-ink-subtle">
@@ -468,7 +638,7 @@ export function OperationalDeliveryPanel() {
                                     }
                                   >
                                     <option value="">Select available volunteer</option>
-                                    {volunteers
+                                    {activeVolunteers
                                       .filter((item) => item.availability === 'available')
                                       .map((item) => (
                                         <option key={item.id} value={item.id}>
@@ -479,11 +649,21 @@ export function OperationalDeliveryPanel() {
                                   <Button
                                     size="sm"
                                     disabled={busyId !== null || !selectedVolunteer[delivery.id] || exceedsCapacity}
-                                    onClick={() =>
+                                    onClick={() => {
+                                      if (isDemoDataMode) {
+                                        const ok = assignDemoVolunteer(delivery.id, selectedVolunteer[delivery.id])
+                                        if (ok) {
+                                          setActionError(null)
+                                          setNotice(`DEMO only: assigned volunteer to ${delivery.trackingCode}.`)
+                                        } else {
+                                          setActionError('Unable to assign DEMO volunteer (check availability and vehicle capacity).')
+                                        }
+                                        return
+                                      }
                                       void runAction(delivery.id, () =>
                                         assignOperationalDelivery(delivery.id, selectedVolunteer[delivery.id]),
                                       )
-                                    }
+                                    }}
                                   >
                                     {busyId === delivery.id ? 'Assigning…' : 'Assign Volunteer'}
                                   </Button>
@@ -502,26 +682,46 @@ export function OperationalDeliveryPanel() {
                                   variant="outline"
                                   size="sm"
                                   disabled={busyId !== null}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    if (isDemoDataMode) {
+                                      const res = unassignDemoDelivery(delivery.id)
+                                      if (res.ok) {
+                                        setActionError(null)
+                                        setNotice(res.message)
+                                      } else {
+                                        setActionError(res.message)
+                                      }
+                                      return
+                                    }
                                     void runAction(delivery.id, () =>
                                       unassignOperationalDelivery(delivery.id, 'Admin unassigned from delivery workspace'),
                                     )
-                                  }
+                                  }}
                                 >
                                   Unassign
                                 </Button>
                                 <Button
                                   size="sm"
                                   disabled={busyId !== null}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    if (isDemoDataMode) {
+                                      const res = completeDemoDelivery(delivery.id)
+                                      if (res.ok) {
+                                        setActionError(null)
+                                        setNotice(res.message)
+                                      } else {
+                                        setActionError(res.message)
+                                      }
+                                      return
+                                    }
                                     void runAction(
                                       delivery.id,
                                       () => completeOperationalDelivery(delivery.id),
                                       { refreshCentres: true },
                                     )
-                                  }
+                                  }}
                                 >
-                                  Confirm Completion
+                                  {isDemoDataMode ? 'Simulate Complete (DEMO)' : 'Confirm Completion'}
                                 </Button>
                               </div>
                             ) : null}
@@ -543,15 +743,25 @@ export function OperationalDeliveryPanel() {
                                 <Button
                                   size="sm"
                                   disabled={busyId !== null}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    if (isDemoDataMode) {
+                                      const res = completeDemoDelivery(delivery.id)
+                                      if (res.ok) {
+                                        setActionError(null)
+                                        setNotice(res.message)
+                                      } else {
+                                        setActionError(res.message)
+                                      }
+                                      return
+                                    }
                                     void runAction(
                                       delivery.id,
                                       () => completeOperationalDelivery(delivery.id),
                                       { refreshCentres: true },
                                     )
-                                  }
+                                  }}
                                 >
-                                  Confirm Delivery Complete
+                                  {isDemoDataMode ? 'Simulate Complete (DEMO)' : 'Confirm Delivery Complete'}
                                 </Button>
                               </div>
                             ) : null}
@@ -568,16 +778,16 @@ export function OperationalDeliveryPanel() {
           {isVolunteer && !isAdmin ? (
             <Card>
               <CardHeader
-                title="My Volunteer Profile"
+                title={isDemoDataMode ? 'My Volunteer Profile (DEMO)' : 'My Volunteer Profile'}
                 subtitle="Manage your availability for upcoming assigned deliveries"
               />
               <div className="p-5">
-                {volunteers.length === 0 ? (
+                {activeVolunteers.length === 0 ? (
                   <p className="text-sm text-ink-muted">
-                    No volunteer profile is linked to your account in AWS yet. Contact an administrator to configure your vehicle capacity and profile.
+                    No volunteer profile is linked to your account yet. Contact an administrator to configure your vehicle capacity and profile.
                   </p>
                 ) : (
-                  volunteers.map((volunteer) => (
+                  activeVolunteers.map((volunteer) => (
                     <div key={volunteer.id} className="flex flex-wrap items-center justify-between gap-3 text-sm">
                       <span>
                         {volunteer.name} · {volunteer.vehicleType} · max {volunteer.maxUnitsCapacity} units · {volunteer.availability}
@@ -586,14 +796,27 @@ export function OperationalDeliveryPanel() {
                         variant="outline"
                         size="sm"
                         disabled={busyId !== null || volunteer.availability === 'on_delivery'}
-                        onClick={() =>
+                        onClick={() => {
+                          if (isDemoDataMode) {
+                            const res = updateDemoVolunteer({
+                              volunteerId: volunteer.id,
+                              availability: volunteer.availability === 'off_duty' ? 'available' : 'off_duty',
+                            })
+                            if (res.ok) {
+                              setActionError(null)
+                              setNotice(res.message)
+                            } else {
+                              setActionError(res.message)
+                            }
+                            return
+                          }
                           void runAction(volunteer.id, () =>
                             setOperationalVolunteerAvailability({
                               volunteerId: volunteer.id,
                               availability: volunteer.availability === 'off_duty' ? 'available' : 'off_duty',
                             }),
                           )
-                        }
+                        }}
                       >
                         Set {volunteer.availability === 'off_duty' ? 'available' : 'off duty'}
                       </Button>
@@ -607,23 +830,31 @@ export function OperationalDeliveryPanel() {
           {isAdmin ? (
             <Card>
               <CardHeader
-                title="Volunteer Directory"
-                subtitle="Vehicle capacity and availability updates run through the dispatch Lambda"
+                title={isDemoDataMode ? 'Volunteer Directory (DEMO)' : 'Volunteer Directory'}
+                subtitle={
+                  isDemoDataMode
+                    ? 'Local DEMO volunteer profiles — updates stay strictly in memory'
+                    : 'Vehicle capacity and availability updates run through the dispatch Lambda'
+                }
                 action={
-                  <Button size="sm" variant="outline" onClick={() => void openAddVolunteerModal()}>
-                    Add Volunteer Profile
-                  </Button>
+                  !isDemoDataMode ? (
+                    <Button size="sm" variant="outline" onClick={() => void openAddVolunteerModal()}>
+                      Add Volunteer Profile
+                    </Button>
+                  ) : (
+                    <Badge tone="amber">DEMO</Badge>
+                  )
                 }
               />
               <div className="p-5">
-                {volunteers.length === 0 ? (
+                {activeVolunteers.length === 0 ? (
                   <EmptyState
-                    title="No volunteer profiles in AWS yet"
+                    title="No volunteer profiles yet"
                     description="Approved volunteers will appear here once their volunteer profiles are created."
                   />
                 ) : (
                   <ul className="divide-y divide-border-warm">
-                    {volunteers.map((volunteer) => {
+                    {activeVolunteers.map((volunteer) => {
                       const draftVehicle = (vehicleDrafts[volunteer.id] ?? volunteer.vehicleType) as VehicleType
                       const bounds = VEHICLE_BOUNDS[draftVehicle]
                       const capRaw = capacityDrafts[volunteer.id] ?? String(volunteer.maxUnitsCapacity)
@@ -632,7 +863,10 @@ export function OperationalDeliveryPanel() {
                       return (
                       <li key={volunteer.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                         <div>
-                          <p className="font-medium text-ink">{volunteer.name}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-medium text-ink">{volunteer.name}</p>
+                            {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+                          </div>
                           <p className="text-xs text-ink-muted">
                             {volunteer.zone} · {volunteer.vehicleType} · {volunteer.maxUnitsCapacity} units · {volunteer.availability}
                           </p>
@@ -686,7 +920,22 @@ export function OperationalDeliveryPanel() {
                             size="sm"
                             variant="outline"
                             disabled={busyId !== null || volunteer.availability === 'on_delivery' || !capValid}
-                            onClick={() =>
+                            onClick={() => {
+                              if (isDemoDataMode) {
+                                const res = updateDemoVolunteer({
+                                  volunteerId: volunteer.id,
+                                  availability: volunteer.availability as 'available' | 'off_duty',
+                                  vehicleType: toDemoVehicleLabel(draftVehicle),
+                                  maxUnitsCapacity: capNum,
+                                })
+                                if (res.ok) {
+                                  setActionError(null)
+                                  setNotice(res.message)
+                                } else {
+                                  setActionError(res.message)
+                                }
+                                return
+                              }
                               void runAction(volunteer.id, () =>
                                 setOperationalVolunteerAvailability({
                                   volunteerId: volunteer.id,
@@ -695,21 +944,34 @@ export function OperationalDeliveryPanel() {
                                   maxUnitsCapacity: capNum,
                                 }),
                               )
-                            }
+                            }}
                           >
                             Save vehicle
                           </Button>
                           <Button
                             size="sm"
                             disabled={busyId !== null || volunteer.availability === 'on_delivery'}
-                            onClick={() =>
+                            onClick={() => {
+                              if (isDemoDataMode) {
+                                const res = updateDemoVolunteer({
+                                  volunteerId: volunteer.id,
+                                  availability: volunteer.availability === 'off_duty' ? 'available' : 'off_duty',
+                                })
+                                if (res.ok) {
+                                  setActionError(null)
+                                  setNotice(res.message)
+                                } else {
+                                  setActionError(res.message)
+                                }
+                                return
+                              }
                               void runAction(volunteer.id, () =>
                                 setOperationalVolunteerAvailability({
                                   volunteerId: volunteer.id,
                                   availability: volunteer.availability === 'off_duty' ? 'available' : 'off_duty',
                                 }),
                               )
-                            }
+                            }}
                           >
                             Set {volunteer.availability === 'off_duty' ? 'available' : 'off duty'}
                           </Button>

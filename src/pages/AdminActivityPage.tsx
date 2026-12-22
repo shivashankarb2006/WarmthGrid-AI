@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, RefreshCw } from 'lucide-react'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -26,6 +27,13 @@ const ACTIVITY_TYPES = [
 ] as const
 
 export function AdminActivityPage() {
+  const {
+    isDemoDataMode,
+    dataSourceVersion,
+    demoDataLoaded,
+    activities: demoActivities,
+    resetDemoState,
+  } = useWarmthGrid()
   const [items, setItems] = useState<FeedRow[]>([])
   const [typeFilter, setTypeFilter] = useState('')
   const [nextToken, setNextToken] = useState<string | null>(null)
@@ -38,6 +46,14 @@ export function AdminActivityPage() {
   const loadFeed = useCallback(
     async (token?: string, append = false) => {
       const sequence = ++requestSequence.current
+      if (isDemoDataMode) {
+        setItems([])
+        setNextToken(null)
+        setError(null)
+        setLoading(false)
+        setLoadingMore(false)
+        return
+      }
       if (append) setLoadingMore(true)
       else {
         setLoading(true)
@@ -75,7 +91,7 @@ export function AdminActivityPage() {
         }
       }
     },
-    [typeFilter],
+    [isDemoDataMode, typeFilter],
   )
 
   useEffect(() => {
@@ -86,38 +102,58 @@ export function AdminActivityPage() {
     return () => {
       active = false
     }
-  }, [loadFeed])
+  }, [loadFeed, dataSourceVersion])
+
+  const activeItems = useMemo<FeedRow[]>(() => {
+    if (!isDemoDataMode) return items
+    return demoActivities
+      .filter((row) => !typeFilter || row.type === typeFilter)
+      .map((row) => ({
+        id: row.id,
+        type: row.type,
+        title: row.title,
+        detail: row.detail,
+        timestampLabel: row.timestampLabel,
+      }))
+  }, [isDemoDataMode, items, demoActivities, typeFilter])
+
+  const effectiveLoading = isDemoDataMode ? !demoDataLoaded : loading
+  const effectiveError = isDemoDataMode ? null : error
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Activity Feed"
-        description="Chronological audit trail of verified AWS backend operations."
-        badgeLabel="Cognito Admins group required"
-        badgeTone="forest"
+        description={
+          isDemoDataMode
+            ? 'Simulated local DEMO activity entries — zero AWS events are read or modified.'
+            : 'Chronological audit trail of verified AWS backend operations.'
+        }
+        badgeLabel={isDemoDataMode ? 'DEMO · Sample Data' : 'Cognito Admins group required'}
+        badgeTone={isDemoDataMode ? 'amber' : 'forest'}
         actions={
           <Button
             variant="outline"
             size="sm"
-            disabled={loading}
-            onClick={() => void loadFeed()}
+            disabled={effectiveLoading}
+            onClick={() => (isDemoDataMode ? resetDemoState() : void loadFeed())}
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${effectiveLoading ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            Refresh
+            {isDemoDataMode ? 'Reset Demo' : 'Refresh'}
           </Button>
         }
       />
 
-      {error ? (
+      {effectiveError ? (
         <div
           role="alert"
           className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
         >
           <p className="font-semibold">Could not load activity feed</p>
-          <p className="mt-1 text-xs">{error}</p>
+          <p className="mt-1 text-xs">{effectiveError}</p>
           <Button
             variant="outline"
             size="sm"
@@ -131,8 +167,12 @@ export function AdminActivityPage() {
 
       <Card>
         <CardHeader
-          title="Recent Events"
-          subtitle="Powered by the chronological ActivityLog index."
+          title={isDemoDataMode ? 'Recent Sample Events (DEMO)' : 'Recent Events'}
+          subtitle={
+            isDemoDataMode
+              ? 'Local sample timeline mirroring ActivityLog structure.'
+              : 'Powered by the chronological ActivityLog index.'
+          }
           action={
             <select
               aria-label="Filter activity by type"
@@ -150,23 +190,24 @@ export function AdminActivityPage() {
           }
         />
         <div className="p-5">
-          {loading ? (
+          {effectiveLoading ? (
             <LoadingSkeleton variant="table" rows={4} />
-          ) : items.length === 0 ? (
+          ) : activeItems.length === 0 ? (
             <EmptyState
               icon={<Activity className="h-6 w-6" />}
               title="No activity recorded yet"
-              description="Backend actions such as donation registrations, shelter requests, allocations, and deliveries will appear here."
+              description="Actions such as donation registrations, shelter requests, allocations, and deliveries will appear here."
             />
           ) : (
             <ol className="space-y-3">
-              {items.map((item) => (
+              {activeItems.map((item) => (
                 <li
                   key={item.id}
                   className="rounded-xl border border-border-warm bg-canvas p-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
+                      {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
                       <Badge tone="teal">{item.type}</Badge>
                       <h3 className="text-sm font-semibold text-ink">{item.title}</h3>
                     </div>
@@ -182,7 +223,7 @@ export function AdminActivityPage() {
             </ol>
           )}
 
-          {nextToken ? (
+          {!isDemoDataMode && nextToken ? (
             <div className="mt-5 flex justify-center">
               <Button
                 variant="outline"

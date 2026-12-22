@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { MessageSquare, RefreshCw, Search, Send } from 'lucide-react'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge, type BadgeTone } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card, CardHeader } from '../components/ui/Card'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { EmptyState } from '../components/ui/EmptyState'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import {
@@ -60,6 +62,7 @@ function statusTone(status: string): BadgeTone {
 }
 
 export function AdminSupportPage() {
+  const { isDemoDataMode, dataSourceVersion, setDataSourceMode } = useWarmthGrid()
   const [tickets, setTickets] = useState<TicketRow[]>([])
   const [admins, setAdmins] = useState<AdminOption[]>([])
   const [statusFilter, setStatusFilter] = useState<SupportStatusValue | ''>('')
@@ -86,6 +89,16 @@ export function AdminSupportPage() {
 
   const loadTickets = useCallback(async () => {
     const seq = ++ticketsSequence.current
+    if (isDemoDataMode) {
+      setTickets([])
+      setAdmins([])
+      setSelectedId(null)
+      setSelectedTicket(null)
+      setMessages([])
+      setError(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -130,9 +143,10 @@ export function AdminSupportPage() {
     } finally {
       if (seq === ticketsSequence.current) setLoading(false)
     }
-  }, [statusFilter, categoryFilter])
+  }, [isDemoDataMode, statusFilter, categoryFilter])
 
   const loadThread = useCallback(async (ticketId: string) => {
+    if (isDemoDataMode) return
     const seq = ++threadSequence.current
     setThreadLoading(true)
     setError(null)
@@ -171,7 +185,7 @@ export function AdminSupportPage() {
     } finally {
       if (seq === threadSequence.current) setThreadLoading(false)
     }
-  }, [])
+  }, [isDemoDataMode])
 
   useEffect(() => {
     let active = true
@@ -181,10 +195,10 @@ export function AdminSupportPage() {
     return () => {
       active = false
     }
-  }, [loadTickets])
+  }, [loadTickets, dataSourceVersion])
 
   useEffect(() => {
-    if (!selectedId) return
+    if (!selectedId || isDemoDataMode) return
     let active = true
     void Promise.resolve().then(() => {
       if (active) return loadThread(selectedId)
@@ -192,7 +206,7 @@ export function AdminSupportPage() {
     return () => {
       active = false
     }
-  }, [selectedId, loadThread])
+  }, [selectedId, isDemoDataMode, loadThread])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -255,6 +269,23 @@ export function AdminSupportPage() {
     } finally {
       setReplyBusy(false)
     }
+  }
+
+  if (isDemoDataMode) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Support Management"
+          description="Review user support requests, reply directly in-app, assign administrators, and update conversation status."
+          badgeLabel="DEMO · Live Action Paused"
+          badgeTone="amber"
+        />
+        <DemoModePausedCard
+          featureName="Support Management"
+          onSwitchToLive={() => setDataSourceMode('live')}
+        />
+      </div>
+    )
   }
 
   return (

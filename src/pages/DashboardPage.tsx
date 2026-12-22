@@ -1,14 +1,16 @@
 import { Package, Sparkles, Truck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../app/useAuth'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { OperationalDashboardPanel } from '../components/dashboard/OperationalDashboardPanel'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Button } from '../components/ui/Button'
 
 export function DashboardPage() {
   const { user } = useAuth()
+  const { isDemoDataMode, isDevAuthBypassDemo } = useWarmthGrid()
   const groups = user?.groups ?? []
-  const isAdmin = groups.includes('Admins')
+  const isAdmin = groups.includes('Admins') || (isDevAuthBypassDemo && !user)
   const isDonor = groups.includes('Donors')
   const isCoordinator = groups.includes('ShelterCoordinators')
   const isVolunteer = groups.includes('Volunteers')
@@ -21,21 +23,23 @@ export function DashboardPage() {
         ? 'Volunteer Dashboard'
         : 'Donor Dashboard'
 
-  const description = isAdmin
-    ? 'Authorized operational overview of winter donation stock, shelter requests, volunteer readiness, and delivery fulfillment.'
-    : isCoordinator
-      ? 'Manage requests for your assigned shelters, monitor incoming deliveries, and view masked operational inventory.'
-      : isVolunteer
-        ? 'Track your assigned deliveries, confirm completions, and keep your availability status current.'
-        : 'View your donation activity, submit winter supplies when centres are available, and track role applications.'
+  const description = isDemoDataMode
+    ? 'Isolated DEMO sample overview respecting your role scope. Zero real-world deliveries are represented and nothing is written to AWS.'
+    : isAdmin
+      ? 'Authorized operational overview of winter donation stock, shelter requests, volunteer readiness, and delivery fulfillment.'
+      : isCoordinator
+        ? 'Manage requests for your assigned shelters, monitor incoming deliveries, and view masked operational inventory.'
+        : isVolunteer
+          ? 'Track your assigned deliveries, confirm completions, and keep your availability status current.'
+          : 'View your donation activity, submit winter supplies when centres are available, and track role applications.'
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={title}
         description={description}
-        badgeLabel="AWS Live Data"
-        badgeTone="forest"
+        badgeLabel={isDemoDataMode ? 'DEMO · Sample Data' : 'AWS Live Data'}
+        badgeTone={isDemoDataMode ? 'amber' : 'forest'}
         actions={
           <>
             {isDonor || isAdmin ? (

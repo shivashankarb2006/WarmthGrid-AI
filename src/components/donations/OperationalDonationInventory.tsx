@@ -1,6 +1,7 @@
 import { Eye, Package, RefreshCw, Search, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '../../app/useAuth'
+import { useWarmthGrid } from '../../app/useWarmthGrid'
 import {
   adminUpdateDonationStatus,
   cancelMyDonation,
@@ -10,6 +11,7 @@ import {
   type DonationStatusValue,
 } from '../../lib/api'
 import { toUserFacingError } from '../../lib/apiErrors'
+import { deriveDonationStatus, scopeDemoStateForActor } from '../../utils/demoOperations'
 import { formatNumber } from '../../utils/formatters'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -88,11 +90,29 @@ export function OperationalDonationInventory({
   mode?: 'overview' | 'history' | 'tracking'
 }) {
   const { user } = useAuth()
-  const isAdmin = user?.groups.includes('Admins') ?? false
+  const {
+    isDemoDataMode,
+    isDevAuthBypassDemo,
+    dataSourceVersion,
+    demoDataLoaded,
+    centres: demoCentres,
+    donations: demoDonations,
+    shelters: demoShelters,
+    requests: demoRequests,
+    volunteers: demoVolunteers,
+    deliveries: demoDeliveries,
+    allocations: demoAllocations,
+    activities: demoActivities,
+    cancelDemoDonation,
+    updateDemoDonationStatus,
+    resetDemoState,
+  } = useWarmthGrid()
+  const groups = useMemo(() => user?.groups ?? [], [user])
+  const isAdmin = groups.includes('Admins') || (isDevAuthBypassDemo && !user)
   const isOperationalRole =
-    user?.groups.some((group) => ['Admins', 'ShelterCoordinators'].includes(group)) ??
-    false
-  const isDonor = (user?.groups.includes('Donors') ?? false) && !isAdmin
+    isAdmin ||
+    groups.some((group) => ['Admins', 'ShelterCoordinators'].includes(group))
+  const isDonor = (groups.includes('Donors') || (isDevAuthBypassDemo && !user)) && !isAdmin
   const isDualDonorAndCoordinator = isDonor && isOperationalRole
   const [scopeMode, setScopeMode] = useState<'operational' | 'own'>(
     isOperationalRole ? 'operational' : 'own',
@@ -119,6 +139,14 @@ export function OperationalDonationInventory({
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current
+    if (isDemoDataMode) {
+      setLoading(false)
+      setError(null)
+      setCentresWarning(null)
+      setRows([])
+      setCentreNames(new Map())
+      return
+    }
     setLoading(true)
     setError(null)
     setCentresWarning(null)
@@ -222,7 +250,7 @@ export function OperationalDonationInventory({
     } finally {
       if (sequence === requestSequence.current) setLoading(false)
     }
-  }, [useOperationalView])
+  }, [isDemoDataMode, useOperationalView])
 
   useEffect(() => {
     let active = true
@@ -233,14 +261,76 @@ export function OperationalDonationInventory({
       active = false
       requestSequence.current += 1
     }
-  }, [refresh, user?.id, refreshKey])
+  }, [refresh, user?.id, refreshKey, isDemoDataMode, dataSourceVersion])
+
+  const demoComputed = useMemo(() => {
+    if (!isDemoDataMode || !demoDataLoaded) return { rows: [] as DonationRow[], centreNames: new Map<string, string>() }
+    const scoped = scopeDemoStateForActor(
+      {
+        centres: demoCentres,
+        donations: demoDonations,
+        shelters: demoShelters,
+        requests: demoRequests,
+        volunteers: demoVolunteers,
+        deliveries: demoDeliveries,
+        allocations: demoAllocations,
+        activities: demoActivities,
+      },
+      { groups, isDevBypassPreview: isDevAuthBypassDemo && !user },
+    )
+    const names = new Map(scoped.centres.map((item) => [item.id, item.name]))
+    const sourceRows = useOperationalView ? scoped.operationalDonations : scoped.ownDonations
+    const mapped: DonationRow[] = sourceRows.map((item) => ({
+      id: item.id,
+      donorLabel: useOperationalView
+        ? (item.donorDisplayLabel ?? 'Sample Donor [DEMO]')
+        : item.donorName,
+      category: item.category,
+      itemLabel: item.itemLabel,
+      quantityTotal: item.quantityTotal,
+      quantityAvailable: item.quantityAvailable,
+      unit: item.unit ?? 'units',
+      condition: item.condition,
+      sizeSummary: item.sizeSummary,
+      centreId: item.centreId,
+      dropoffDetails: item.dropoffDetails,
+      notes: item.notes,
+      cancelledAt: item.cancelledAt,
+      cancellationReason: item.cancellationReason,
+      isOwn: item.donorUserId === 'demo-donor-current',
+      status: deriveDonationStatus(item),
+      loggedAt: item.loggedAt,
+    }))
+    return { rows: mapped, centreNames: names }
+  }, [
+    isDemoDataMode,
+    demoDataLoaded,
+    demoCentres,
+    demoDonations,
+    demoShelters,
+    demoRequests,
+    demoVolunteers,
+    demoDeliveries,
+    demoAllocations,
+    demoActivities,
+    groups,
+    isDevAuthBypassDemo,
+    user,
+    useOperationalView,
+  ])
+
+  const activeRows = isDemoDataMode ? demoComputed.rows : rows
+  const activeCentreNames = isDemoDataMode ? demoComputed.centreNames : centreNames
+  const effectiveLoading = isDemoDataMode ? !demoDataLoaded : loading
+  const effectiveError = isDemoDataMode ? null : error
+  const effectiveCentresWarning = isDemoDataMode ? null : centresWarning
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return rows.filter((row) => {
+    return activeRows.filter((row) => {
       if (statusFilter && row.status !== statusFilter) return false
       if (!q) return true
-      const centreName = (centreNames.get(row.centreId) ?? row.centreId).toLowerCase()
+      const centreName = (activeCentreNames.get(row.centreId) ?? row.centreId).toLowerCase()
       return (
         row.itemLabel.toLowerCase().includes(q) ||
         row.category.toLowerCase().includes(q) ||
@@ -248,17 +338,25 @@ export function OperationalDonationInventory({
         centreName.includes(q)
       )
     })
-  }, [rows, search, statusFilter, centreNames])
+  }, [activeRows, search, statusFilter, activeCentreNames])
 
   const handleCancelDonation = async (row: DonationRow) => {
     const ok = window.confirm(
-      `Cancel donation "${row.itemLabel}" (${row.quantityTotal} ${row.unit})? This releases the reserved collection centre capacity if still unallocated.`,
+      isDemoDataMode
+        ? `Cancel DEMO donation "${row.itemLabel}" (${row.quantityTotal} ${row.unit}) in local sample state only?`
+        : `Cancel donation "${row.itemLabel}" (${row.quantityTotal} ${row.unit})? This releases the reserved collection centre capacity if still unallocated.`,
     )
     if (!ok) return
     setMutating(true)
     setActionError(null)
     setNotice(null)
     try {
+      if (isDemoDataMode) {
+        const res = cancelDemoDonation(row.id, 'Cancelled by donor (DEMO)')
+        if (!res.ok) setActionError(res.message)
+        else setNotice(res.message)
+        return
+      }
       const res = await cancelMyDonation(row.id, 'Cancelled by donor')
       setNotice(res.message || 'Donation cancelled.')
       await refresh()
@@ -277,6 +375,21 @@ export function OperationalDonationInventory({
     setMutationError(null)
     setMutating(true)
     try {
+      if (isDemoDataMode) {
+        const res = updateDemoDonationStatus(
+          statusTarget.id,
+          nextStatus,
+          statusNotes.trim() || undefined,
+        )
+        if (!res.ok) {
+          setMutationError(res.message)
+          return
+        }
+        setNotice(res.message)
+        setStatusTarget(null)
+        setStatusNotes('')
+        return
+      }
       const updatedToCancelled = nextStatus === 'cancelled'
       const res = await adminUpdateDonationStatus({
         donationId: statusTarget.id,
@@ -303,22 +416,26 @@ export function OperationalDonationInventory({
   const title =
     mode === 'history'
       ? useOperationalView
-        ? 'Donation History'
-        : 'My Donation History'
+        ? isDemoDataMode ? 'Donation History (DEMO)' : 'Donation History'
+        : isDemoDataMode ? 'My Sample Donation History (DEMO)' : 'My Donation History'
       : mode === 'tracking'
         ? useOperationalView
-          ? 'Donation Status Tracking'
-          : 'My Donation Tracking'
+          ? isDemoDataMode ? 'Donation Status Tracking (DEMO)' : 'Donation Status Tracking'
+          : isDemoDataMode ? 'My Sample Donation Tracking (DEMO)' : 'My Donation Tracking'
         : useOperationalView
-          ? 'Operational Donation Inventory'
-          : 'My Donation Records'
+          ? isDemoDataMode ? 'Sample Donation Inventory (DEMO)' : 'Operational Donation Inventory'
+          : isDemoDataMode ? 'My Sample Donation Records (DEMO)' : 'My Donation Records'
 
-  const subtitle = useOperationalView
-    ? 'Authorized AWS inventory. Individual donor names are masked by the backend where required.'
-    : 'Verified donations owned by your signed-in donor account.'
+  const subtitle = isDemoDataMode
+    ? useOperationalView
+      ? 'Isolated DEMO sample inventory. Individual donor names are masked to mirror backend privacy rules.'
+      : 'Sample donation records scoped to your Donor view in local browser memory only.'
+    : useOperationalView
+      ? 'Authorized AWS inventory. Individual donor names are masked by the backend where required.'
+      : 'Verified donations owned by your signed-in donor account.'
 
   return (
-    <Card aria-label="AWS donation records">
+    <Card aria-label={isDemoDataMode ? 'DEMO sample donation records' : 'AWS donation records'}>
       <CardHeader
         title={title}
         subtitle={subtitle}
@@ -376,14 +493,14 @@ export function OperationalDonationInventory({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void refresh()}
-              disabled={loading}
+              onClick={() => (isDemoDataMode ? resetDemoState() : void refresh())}
+              disabled={effectiveLoading}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 ${effectiveLoading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              Refresh
+              {isDemoDataMode ? 'Reset Demo' : 'Refresh'}
             </Button>
           </div>
         }
@@ -415,24 +532,24 @@ export function OperationalDonationInventory({
           </div>
         ) : null}
 
-        {centresWarning && !error ? (
+        {effectiveCentresWarning && !effectiveError ? (
           <p
             role="status"
             className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900"
           >
-            {centresWarning}
+            {effectiveCentresWarning}
           </p>
         ) : null}
 
-        {loading ? (
+        {effectiveLoading ? (
           <LoadingSkeleton variant="table" rows={3} />
-        ) : error ? (
+        ) : effectiveError ? (
           <div
             role="alert"
             className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
           >
             <p className="font-semibold">Could not load AWS donation records</p>
-            <p className="mt-1 text-xs">{error}</p>
+            <p className="mt-1 text-xs">{effectiveError}</p>
             <Button
               variant="outline"
               size="sm"
@@ -446,15 +563,17 @@ export function OperationalDonationInventory({
           <EmptyState
             icon={<Package className="h-6 w-6" />}
             title={
-              rows.length === 0
+              activeRows.length === 0
                 ? 'No donation records yet'
                 : 'No donations match your filters'
             }
             description={
-              rows.length === 0
-                ? isOperationalRole
-                  ? 'No donation batches have been registered in AWS yet.'
-                  : 'Donations you submit against a registered collection centre will appear here.'
+              activeRows.length === 0
+                ? isDemoDataMode
+                  ? 'No DEMO donation batches are currently loaded.'
+                  : isOperationalRole
+                    ? 'No donation batches have been registered in AWS yet.'
+                    : 'Donations you submit against a registered collection centre will appear here.'
                 : 'Try clearing the search query or selecting a different status filter.'
             }
           />
@@ -480,13 +599,16 @@ export function OperationalDonationInventory({
                         {row.itemLabel}
                       </p>
                       <p className="text-xs text-ink-muted">
-                        {row.category} · {centreNames.get(row.centreId) ?? row.centreId} ·{' '}
+                        {row.category} · {activeCentreNames.get(row.centreId) ?? row.centreId} ·{' '}
                         {row.loggedAt}
                       </p>
                     </div>
-                    <Badge tone={statusTone(row.status)} dot>
-                      {formatStatusLabel(row.status)}
-                    </Badge>
+                    <div className="flex items-center gap-1.5">
+                      {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+                      <Badge tone={statusTone(row.status)} dot>
+                        {formatStatusLabel(row.status)}
+                      </Badge>
+                    </div>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                     <span>
@@ -523,7 +645,7 @@ export function OperationalDonationInventory({
               <tbody className="divide-y divide-border-warm/80">
                 {filtered.map((row) => {
                   const canCancel =
-                    isDonor &&
+                    (isDonor || (isDemoDataMode && isAdmin && Boolean(row.isOwn))) &&
                     Boolean(row.isOwn) &&
                     row.status !== 'cancelled' &&
                     row.status !== 'allocated' &&
@@ -532,7 +654,10 @@ export function OperationalDonationInventory({
                   return (
                     <tr key={row.id}>
                       <td className="px-4 py-3.5">
-                        <p className="font-semibold text-ink">{row.itemLabel}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-semibold text-ink">{row.itemLabel}</p>
+                          {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+                        </div>
                         <p className="mt-0.5 text-xs text-ink-muted">
                           {row.donorLabel}
                         </p>
@@ -546,7 +671,7 @@ export function OperationalDonationInventory({
                         </Badge>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-ink-muted">
-                        {centreNames.get(row.centreId) ?? row.centreId}
+                        {activeCentreNames.get(row.centreId) ?? row.centreId}
                       </td>
                       <td className="px-4 py-3.5 text-right tabular-nums">
                         <span className="font-semibold text-forest-800">
@@ -651,7 +776,7 @@ export function OperationalDonationInventory({
             <div>
               <dt className="text-xs font-semibold uppercase text-ink-subtle">Centre</dt>
               <dd className="mt-0.5 text-ink">
-                {centreNames.get(detailRow.centreId) ?? detailRow.centreId}
+                {activeCentreNames.get(detailRow.centreId) ?? detailRow.centreId}
               </dd>
             </div>
             <div>

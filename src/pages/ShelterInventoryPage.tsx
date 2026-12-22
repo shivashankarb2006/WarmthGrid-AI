@@ -11,33 +11,44 @@ import { formatNumber } from '../utils/formatters'
 
 export function ShelterInventoryPage() {
   const {
+    isDemoDataMode,
+    demoDataLoaded,
+    centres,
     operationalCentres,
     operationalCentresLoading,
     operationalCentresError,
   } = useWarmthGrid()
 
+  const activeCentres = isDemoDataMode ? centres : operationalCentres
+  const loading = isDemoDataMode ? !demoDataLoaded : operationalCentresLoading
+  const error = isDemoDataMode ? null : operationalCentresError
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Shelter Inventory"
-        description="Read-only operational view of available winter supplies across collection centres. Individual donor names are masked by the backend."
-        badgeLabel="Authorized Inventory"
-        badgeTone="teal"
+        description={
+          isDemoDataMode
+            ? 'Read-only DEMO sample view of winter supplies across sample centres. Individual donor names are masked.'
+            : 'Read-only operational view of available winter supplies across collection centres. Individual donor names are masked by the backend.'
+        }
+        badgeLabel={isDemoDataMode ? 'DEMO · Masked Inventory' : 'Authorized Inventory'}
+        badgeTone={isDemoDataMode ? 'amber' : 'teal'}
       />
 
       <Card>
         <CardHeader
-          title="Collection Centres"
+          title={isDemoDataMode ? 'Sample Collection Centres (DEMO)' : 'Collection Centres'}
           subtitle="Current capacity utilization across active centres."
         />
         <div className="p-5">
-          {operationalCentresLoading ? (
+          {loading ? (
             <LoadingSkeleton variant="cards" rows={2} />
-          ) : operationalCentresError ? (
+          ) : error ? (
             <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-              {operationalCentresError}
+              {error}
             </div>
-          ) : operationalCentres.length === 0 ? (
+          ) : activeCentres.length === 0 ? (
             <EmptyState
               icon={<Building2 className="h-6 w-6" />}
               title="No collection centres configured"
@@ -45,16 +56,19 @@ export function ShelterInventoryPage() {
             />
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {operationalCentres.map((centre) => (
+              {activeCentres.map((centre) => (
                 <div
                   key={centre.id}
                   className="rounded-xl border border-border-warm bg-canvas p-4"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-sm font-semibold text-ink">{centre.name}</span>
-                    <Badge tone={centre.status === 'near_capacity' ? 'amber' : 'forest'}>
-                      {centre.status === 'near_capacity' ? 'Near Cap' : 'Open'}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+                      <Badge tone={centre.status === 'near_capacity' ? 'amber' : 'forest'}>
+                        {centre.status === 'near_capacity' ? 'Near Cap' : 'Open'}
+                      </Badge>
+                    </div>
                   </div>
                   <div className="mt-2 space-y-1 text-xs text-ink-muted">
                     <p className="flex items-center gap-1.5">

@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import { Badge, type BadgeTone } from '../components/ui/Badge'
 import { PageHeader } from '../components/layout/PageHeader'
 import { isLocalDemoMode } from '../app/demoMode'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { useRoleApplications } from '../app/RoleApplicationsContext'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { listMyRoleApplications } from '../lib/api'
 import { toUserFacingError } from '../lib/apiErrors'
 import type { RoleApplication, RoleApplicationStatus } from '../types/roleApplication'
@@ -17,18 +19,22 @@ function statusTone(status: RoleApplicationStatus): BadgeTone {
 
 export function MyApplicationsPage() {
   const demo = isLocalDemoMode()
+  const { isDemoDataMode, dataSourceVersion, setDataSourceMode } = useWarmthGrid()
   const { applications: demoApps } = useRoleApplications()
   const [records, setRecords] = useState<RoleApplication[]>([])
-  const [loading, setLoading] = useState(!demo)
+  const [loading, setLoading] = useState(!demo && !isDemoDataMode)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const visibleRecords = demo ? demoApps : records
   useEffect(() => {
-    if (demo) return
+    if (demo || isDemoDataMode) return
     let active = true
     void Promise.resolve().then(() => { if (active) { setLoading(true); setError('') }; return listMyRoleApplications() }).then((items) => { if (active) setRecords(items as RoleApplication[]) }).catch((cause: unknown) => { if (active) setError(toUserFacingError(cause, 'Applications could not be loaded.')) }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [demo, demoApps, retry])
+  }, [demo, isDemoDataMode, dataSourceVersion, demoApps, retry])
+  if (isDemoDataMode && !demo) {
+    return <div className="mx-auto max-w-4xl space-y-5"><PageHeader title="My Applications" description="Track application status and administrator feedback." badgeLabel="DEMO · Live Action Paused" badgeTone="amber" /><DemoModePausedCard featureName="My Applications" onSwitchToLive={() => setDataSourceMode('live')} /></div>
+  }
   return <div className="mx-auto max-w-4xl space-y-5"><PageHeader title="My Applications" description="Track application status and administrator feedback." badgeLabel={demo ? 'Local Demo Mode' : 'Your Cognito account only'} />
     {demo ? <p role="note" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">Demonstration records are local to this browser session and are not AWS applications.</p> : null}
     {loading ? <p role="status" className="rounded-xl bg-surface p-5">Loading your applications…</p> : null}

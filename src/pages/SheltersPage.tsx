@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../app/useAuth'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -36,6 +37,7 @@ import {
   urgencyLabelMap,
   urgencyRank,
 } from '../utils/formatters'
+import { scopeDemoStateForActor } from '../utils/demoOperations'
 
 const URGENCY_BADGE: Record<UrgencyLevel, 'danger' | 'amber' | 'teal' | 'forest'> = {
   critical: 'danger',
@@ -46,8 +48,26 @@ const URGENCY_BADGE: Record<UrgencyLevel, 'danger' | 'amber' | 'teal' | 'forest'
 
 export function SheltersPage() {
   const { user } = useAuth()
-  const isAdmin = user?.groups.includes('Admins') ?? false
-  const roleKey = user?.groups.slice().sort().join(',') ?? ''
+  const {
+    isDemoDataMode,
+    isDevAuthBypassDemo,
+    dataSourceVersion,
+    demoDataLoaded,
+    centres: demoCentres,
+    donations: demoDonations,
+    shelters: demoShelters,
+    requests: demoRequests,
+    volunteers: demoVolunteers,
+    deliveries: demoDeliveries,
+    allocations: demoAllocations,
+    activities: demoActivities,
+    addShelterRequest: addDemoShelterRequest,
+    editDemoShelterRequest,
+    resetDemoState,
+  } = useWarmthGrid()
+  const groups = useMemo(() => user?.groups ?? [], [user])
+  const isAdmin = groups.includes('Admins') || (isDevAuthBypassDemo && !user)
+  const roleKey = groups.slice().sort().join(',')
   const requestSequence = useRef(0)
   const [shelters, setShelters] = useState<Shelter[]>([])
   const [requests, setRequests] = useState<ShelterRequest[]>([])
@@ -56,6 +76,13 @@ export function SheltersPage() {
 
   const refreshOperational = useCallback(async () => {
     const sequence = ++requestSequence.current
+    if (isDemoDataMode) {
+      setLoading(false)
+      setError(null)
+      setShelters([])
+      setRequests([])
+      return
+    }
     setLoading(true)
     setError(null)
     setShelters([])
@@ -98,14 +125,52 @@ export function SheltersPage() {
     } finally {
       if (sequence === requestSequence.current) setLoading(false)
     }
-  }, [])
+  }, [isDemoDataMode])
 
   useEffect(() => {
-    // Starts authorized AWS reads; state updates resolve after completion.
+    // Starts authorized AWS reads in Live AWS Mode only.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshOperational()
     return () => { requestSequence.current += 1 }
-  }, [refreshOperational, roleKey, user?.id])
+  }, [refreshOperational, roleKey, user?.id, isDemoDataMode, dataSourceVersion])
+
+  const demoScoped = useMemo(() => {
+    if (!isDemoDataMode || !demoDataLoaded) {
+      return { shelters: [] as Shelter[], requests: [] as ShelterRequest[] }
+    }
+    return scopeDemoStateForActor(
+      {
+        centres: demoCentres,
+        donations: demoDonations,
+        shelters: demoShelters,
+        requests: demoRequests,
+        volunteers: demoVolunteers,
+        deliveries: demoDeliveries,
+        allocations: demoAllocations,
+        activities: demoActivities,
+      },
+      { groups, isDevBypassPreview: isDevAuthBypassDemo && !user },
+    )
+  }, [
+    isDemoDataMode,
+    demoDataLoaded,
+    demoCentres,
+    demoDonations,
+    demoShelters,
+    demoRequests,
+    demoVolunteers,
+    demoDeliveries,
+    demoAllocations,
+    demoActivities,
+    groups,
+    isDevAuthBypassDemo,
+    user,
+  ])
+
+  const activeShelters = isDemoDataMode ? demoScoped.shelters : shelters
+  const activeRequests = isDemoDataMode ? demoScoped.requests : requests
+  const effectiveLoading = isDemoDataMode ? !demoDataLoaded : loading
+  const effectiveError = isDemoDataMode ? null : error
 
   const [urgencyFilter, setUrgencyFilter] = useState<'all' | UrgencyLevel>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -143,6 +208,7 @@ export function SheltersPage() {
   const [coordinatorsLoading, setCoordinatorsLoading] = useState(false)
 
   const openReassignModal = async (shelter: Shelter) => {
+    if (!isAdmin || isDemoDataMode) return
     setReassignTarget(shelter)
     setSelectedCoordinatorId('')
     setReassignError(null)
@@ -164,7 +230,7 @@ export function SheltersPage() {
 
   const handleCreateShelter = async (e: FormEvent) => {
     e.preventDefault()
-    if (!isAdmin || shelterSaving) return
+    if (!isAdmin || isDemoDataMode || shelterSaving) return
     setShelterFormError(null)
     const bedCapacity = Number(newShelterCapacity)
     const currentOccupancy = Number(newShelterOccupancy)
@@ -224,7 +290,7 @@ export function SheltersPage() {
 
   const handleReassignSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!isAdmin || !reassignTarget || reassignSaving) return
+    if (!isAdmin || isDemoDataMode || !reassignTarget || reassignSaving) return
     setReassignError(null)
     setReassignSaving(true)
     try {
@@ -243,18 +309,18 @@ export function SheltersPage() {
     }
   }
 
-  const selectedShelterId = shelters.some((shelter) => shelter.id === shelterId)
+  const selectedShelterId = activeShelters.some((shelter) => shelter.id === shelterId)
     ? shelterId
-    : shelters[0]?.id ?? ''
+    : activeShelters[0]?.id ?? ''
 
   const shelterMap = useMemo(
-    () => new Map(shelters.map((s) => [s.id, s])),
-    [shelters],
+    () => new Map(activeShelters.map((s) => [s.id, s])),
+    [activeShelters],
   )
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return [...requests]
+    return [...activeRequests]
       .filter((req) => {
         if (urgencyFilter !== 'all' && req.urgency !== urgencyFilter) {
           return false
@@ -269,7 +335,7 @@ export function SheltersPage() {
         )
       })
       .sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency))
-  }, [requests, urgencyFilter, searchQuery, shelterMap])
+  }, [activeRequests, urgencyFilter, searchQuery, shelterMap])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -312,6 +378,39 @@ export function SheltersPage() {
     setIsSubmitting(true)
     setFormError(null)
     try {
+      if (isDemoDataMode) {
+        const outcome = editingRequest
+          ? editDemoShelterRequest({
+              requestId: editingRequest.id,
+              ...(editingRequest.quantityFulfilled === 0 ? { category } : {}),
+              quantityRequested: qty,
+              urgency,
+              neededBy: neededBy.trim(),
+              notes: notes.trim(),
+            })
+          : addDemoShelterRequest({
+              shelterId: selectedShelterId,
+              category,
+              quantityRequested: qty,
+              urgency,
+              neededBy: neededBy.trim(),
+              notes: notes.trim(),
+            })
+        if (!outcome.ok) {
+          setFormError(outcome.message)
+          setIsSubmitting(false)
+          return
+        }
+        setQuantityRequested('40')
+        setNeededBy('Tonight, 21:00')
+        setNotes('')
+        setEditingRequest(null)
+        setIsModalOpen(false)
+        setFormError(null)
+        setIsSubmitting(false)
+        setSuccessNotice(outcome.message)
+        return
+      }
       if (editingRequest) {
         await editOperationalShelterRequest({
           requestId: editingRequest.id,
@@ -364,19 +463,27 @@ export function SheltersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Shelters & Resource Requests"
-        description="Authorized partner warming shelters, bed occupancy, cold-weather indicators, and prioritized winter supply requests from AWS."
-        badgeLabel="AWS Live Data"
-        badgeTone="forest"
+        description={
+          isDemoDataMode
+            ? 'Isolated DEMO sample partner shelters and winter supply requests. Role scoping remains enforced and nothing is written to AWS.'
+            : 'Authorized partner warming shelters, bed occupancy, cold-weather indicators, and prioritized winter supply requests from AWS.'
+        }
+        badgeLabel={isDemoDataMode ? 'DEMO · Sample Data' : 'AWS Live Data'}
+        badgeTone={isDemoDataMode ? 'amber' : 'forest'}
         actions={
           <>
-            <Button variant="outline" onClick={() => void refreshOperational()} disabled={loading}>
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              Refresh
+            <Button
+              variant="outline"
+              onClick={() => (isDemoDataMode ? resetDemoState() : void refreshOperational())}
+              disabled={effectiveLoading}
+            >
+              <RefreshCw className={`h-4 w-4 ${effectiveLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {isDemoDataMode ? 'Reset Demo' : 'Refresh'}
             </Button>
-            {isAdmin ? (
+            {isAdmin && !isDemoDataMode ? (
               <Button
                 variant="outline"
-                disabled={loading || Boolean(error)}
+                disabled={effectiveLoading || Boolean(effectiveError)}
                 onClick={() => {
                   setShelterFormError(null)
                   setIsShelterModalOpen(true)
@@ -388,7 +495,7 @@ export function SheltersPage() {
             ) : null}
             <Button
               variant="primary"
-              disabled={loading || !shelters.length || Boolean(error)}
+              disabled={effectiveLoading || !activeShelters.length || Boolean(effectiveError)}
               onClick={() => {
                 setFormError(null)
                 setEditingRequest(null)
@@ -418,12 +525,12 @@ export function SheltersPage() {
         </div>
       ) : null}
 
-      {loading ? (
+      {effectiveLoading ? (
         <LoadingSkeleton variant="cards" rows={3} />
-      ) : error ? (
+      ) : effectiveError ? (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
           <p className="font-semibold">Could not load authorized shelter data</p>
-          <p className="mt-1 text-xs">{error}</p>
+          <p className="mt-1 text-xs">{effectiveError}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={() => void refreshOperational()}>
             Retry
           </Button>
@@ -432,10 +539,13 @@ export function SheltersPage() {
         <>
           {/* Shelter Directory */}
           <section aria-label="Shelter directory">
-            <h2 className="mb-3 text-base font-semibold text-ink">
-              Authorized Shelter Directory
-            </h2>
-            {shelters.length === 0 ? (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-ink">
+                {isDemoDataMode ? 'Sample Shelter Directory (DEMO)' : 'Authorized Shelter Directory'}
+              </h2>
+              {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+            </div>
+            {activeShelters.length === 0 ? (
               <EmptyState
                 icon={<Building2 className="h-6 w-6" />}
                 title="No authorized shelters available"
@@ -443,8 +553,8 @@ export function SheltersPage() {
               />
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                {shelters.map((shelter) => {
-                  const openCount = requests.filter(
+                {activeShelters.map((shelter) => {
+                  const openCount = activeRequests.filter(
                     (r) => r.shelterId === shelter.id && r.urgency !== 'fulfilled',
                   ).length
                   return (
@@ -502,7 +612,7 @@ export function SheltersPage() {
                         <span className="font-semibold text-ink">
                           {openCount} open {openCount === 1 ? 'need' : 'needs'}
                         </span>
-                        {isAdmin ? (
+                        {isAdmin && !isDemoDataMode ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -571,7 +681,7 @@ export function SheltersPage() {
           </Card>
 
           {/* Requirements List */}
-          {requests.length === 0 ? (
+          {activeRequests.length === 0 ? (
             <EmptyState
               icon={<Building2 className="h-6 w-6" />}
               title="No shelter requests yet"
@@ -597,7 +707,10 @@ export function SheltersPage() {
                     <div>
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <h3 className="text-base font-semibold text-ink">{req.category}</h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3 className="text-base font-semibold text-ink">{req.category}</h3>
+                            {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+                          </div>
                           <p className="mt-0.5 text-xs text-ink-muted">
                             {shelter?.name ?? 'Authorized Shelter'} · {shelter?.district ?? ''}
                           </p>
@@ -682,8 +795,20 @@ export function SheltersPage() {
           setNeededBy('Tonight, 21:00')
           setNotes('')
         }}
-        title={editingRequest ? 'Edit Shelter Resource Request' : 'Submit Shelter Resource Request'}
-        subtitle="Submits through the shelter operations Lambda using your authorized AWS account."
+        title={
+          editingRequest
+            ? isDemoDataMode
+              ? 'Edit DEMO Shelter Resource Request'
+              : 'Edit Shelter Resource Request'
+            : isDemoDataMode
+              ? 'Submit DEMO Shelter Resource Request'
+              : 'Submit Shelter Resource Request'
+        }
+        subtitle={
+          isDemoDataMode
+            ? 'DEMO Mode: updates isolated browser memory only. Nothing is sent to AWS.'
+            : 'Submits through the shelter operations Lambda using your authorized AWS account.'
+        }
       >
         <form noValidate onSubmit={handleSubmit} className="space-y-4">
           {formError ? (
@@ -703,7 +828,7 @@ export function SheltersPage() {
               onChange={(e) => setShelterId(e.target.value)}
               className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none disabled:opacity-60"
             >
-              {shelters.map((s) => (
+              {activeShelters.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.district})
                 </option>
@@ -801,8 +926,16 @@ export function SheltersPage() {
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={!shelters.length || isSubmitting}>
-              {isSubmitting ? 'Saving to AWS…' : editingRequest ? 'Save Request Changes' : 'Submit Request'}
+            <Button type="submit" variant="primary" disabled={!activeShelters.length || isSubmitting}>
+              {isSubmitting
+                ? isDemoDataMode
+                  ? 'Saving locally…'
+                  : 'Saving to AWS…'
+                : editingRequest
+                  ? 'Save Request Changes'
+                  : isDemoDataMode
+                    ? 'Submit DEMO Request'
+                    : 'Submit Request'}
             </Button>
           </div>
         </form>

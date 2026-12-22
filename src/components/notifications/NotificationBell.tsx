@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, CheckCheck, ExternalLink, RefreshCw } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../app/useAuth'
+import { useWarmthGrid } from '../../app/useWarmthGrid'
 import {
   listMyNotifications,
   markAllNotificationsRead,
@@ -35,6 +36,7 @@ function isSafeInternalLink(path?: string | null): path is string {
 
 export function NotificationBell() {
   const { user } = useAuth()
+  const { isDemoDataMode, dataSourceVersion } = useWarmthGrid()
   const navigate = useNavigate()
   const containerRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -46,7 +48,7 @@ export function NotificationBell() {
   const [loadedOnce, setLoadedOnce] = useState(false)
 
   const loadNotifications = useCallback(async () => {
-    if (!user) return
+    if (!user || isDemoDataMode) return
     setLoading(true)
     setError(null)
     try {
@@ -77,13 +79,13 @@ export function NotificationBell() {
       setLoading(false)
       setLoadedOnce(true)
     }
-  }, [user])
+  }, [user, isDemoDataMode])
 
   useEffect(() => {
     let active = true
     void Promise.resolve().then(() => {
       if (!active) return
-      if (!user) {
+      if (!user || isDemoDataMode) {
         setItems([])
         setUnreadCount(0)
         setLoadedOnce(false)
@@ -95,16 +97,16 @@ export function NotificationBell() {
     return () => {
       active = false
     }
-  }, [user, loadNotifications])
+  }, [user, isDemoDataMode, dataSourceVersion, loadNotifications])
 
   useEffect(() => {
     const onRefresh = () => {
-      void loadNotifications()
+      if (!isDemoDataMode) void loadNotifications()
     }
     window.addEventListener('warmthgrid:refresh-notifications', onRefresh)
     return () =>
       window.removeEventListener('warmthgrid:refresh-notifications', onRefresh)
-  }, [loadNotifications])
+  }, [loadNotifications, isDemoDataMode])
 
   useEffect(() => {
     if (!open) return
@@ -130,7 +132,7 @@ export function NotificationBell() {
   const handleToggle = () => {
     const next = !open
     setOpen(next)
-    if (next && user && (!loadedOnce || error)) {
+    if (next && user && !isDemoDataMode && (!loadedOnce || error)) {
       void loadNotifications()
     }
   }
@@ -255,6 +257,10 @@ export function NotificationBell() {
                 <p className="font-semibold">Notifications unavailable</p>
                 <p className="leading-relaxed text-amber-800">{error}</p>
               </div>
+            ) : isDemoDataMode ? (
+              <p className="px-4 py-8 text-center text-xs text-amber-900">
+                DEMO Mode active — live AWS notifications are paused to keep sample data isolated.
+              </p>
             ) : items.length === 0 ? (
               <p className="px-4 py-8 text-center text-xs text-ink-subtle">
                 No notifications yet.

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Bell, Check, CheckCheck, ExternalLink, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card, CardHeader } from '../components/ui/Card'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { EmptyState } from '../components/ui/EmptyState'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import {
@@ -42,6 +44,7 @@ function isSafeLink(path?: string | null): path is string {
 }
 
 export function NotificationsPage() {
+  const { isDemoDataMode, dataSourceVersion, setDataSourceMode } = useWarmthGrid()
   const [items, setItems] = useState<NotificationRecord[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
   const [nextToken, setNextToken] = useState<string | null>(null)
@@ -53,6 +56,15 @@ export function NotificationsPage() {
   const [notice, setNotice] = useState<string | null>(null)
 
   const loadPage = useCallback(async (token?: string, append = false) => {
+    if (isDemoDataMode) {
+      setItems([])
+      setUnreadCount(0)
+      setNextToken(null)
+      setError(null)
+      setLoading(false)
+      setLoadingMore(false)
+      return
+    }
     if (append) setLoadingMore(true)
     else {
       setLoading(true)
@@ -81,7 +93,7 @@ export function NotificationsPage() {
       setLoading(false)
       setLoadingMore(false)
     }
-  }, [])
+  }, [isDemoDataMode])
 
   useEffect(() => {
     let active = true
@@ -91,7 +103,24 @@ export function NotificationsPage() {
     return () => {
       active = false
     }
-  }, [loadPage])
+  }, [loadPage, dataSourceVersion])
+
+  if (isDemoDataMode) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Notifications"
+          description="In-app updates for donations, role applications, support replies, and announcements."
+          badgeLabel="DEMO · Live Action Paused"
+          badgeTone="amber"
+        />
+        <DemoModePausedCard
+          featureName="Notifications"
+          onSwitchToLive={() => setDataSourceMode('live')}
+        />
+      </div>
+    )
+  }
 
   const handleMarkRead = async (id: string) => {
     setBusyId(id)

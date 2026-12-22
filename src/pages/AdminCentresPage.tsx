@@ -1,6 +1,9 @@
 ﻿import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Building2, Loader2, Plus, RefreshCw } from 'lucide-react'
 import { useAuth } from '../app/useAuth'
+import { useWarmthGrid } from '../app/useWarmthGrid'
+import { Badge } from '../components/ui/Badge'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { client, listOperationalCentres } from '../lib/api'
 import { toUserFacingError } from '../lib/apiErrors'
 import type { CollectionCentre } from '../types/domain'
@@ -25,6 +28,12 @@ const initialForm: CentreForm = {
 
 export function AdminCentresPage() {
   const { user } = useAuth()
+  const {
+    isDemoDataMode,
+    dataSourceVersion,
+    centres: demoCentres,
+    setDataSourceMode,
+  } = useWarmthGrid()
   const [centres, setCentres] = useState<CollectionCentre[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -36,7 +45,7 @@ export function AdminCentresPage() {
   const isAdmin = user?.groups.includes('Admins') ?? false
 
   const loadCentres = useCallback(async () => {
-    if (!isAdmin) {
+    if (!isAdmin || isDemoDataMode) {
       setLoading(false)
       return
     }
@@ -63,13 +72,13 @@ export function AdminCentresPage() {
     } finally {
       setLoading(false)
     }
-  }, [isAdmin])
+  }, [isAdmin, isDemoDataMode])
 
   useEffect(() => {
     // The loader awaits the read-only AppSync request before updating component state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadCentres()
-  }, [loadCentres])
+  }, [loadCentres, dataSourceVersion])
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -182,6 +191,50 @@ export function AdminCentresPage() {
           administrators.
         </p>
       </section>
+    )
+  }
+
+  if (isDemoDataMode) {
+    return (
+      <div className="space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium text-forest-700">Administration</p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold text-ink">Collection Centres</h1>
+              <Badge tone="amber" dot>DEMO · Sample Data</Badge>
+            </div>
+            <p className="mt-1 text-sm text-ink-subtle">
+              Read-only preview of isolated DEMO collection centres. Live AWS centre registration is paused.
+            </p>
+          </div>
+        </header>
+
+        <DemoModePausedCard
+          featureName="Collection Centre Registration & Editing"
+          description="Below is a read-only preview of the isolated DEMO collection centres. Switch to Live AWS Mode to create or edit real Amazon DynamoDB collection centres."
+          onSwitchToLive={() => setDataSourceMode('live')}
+        />
+
+        <section className="rounded-2xl border border-border-warm bg-surface p-5 shadow-sm">
+          <h2 className="text-lg font-semibold text-ink">Sample Collection Centres (DEMO)</h2>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {demoCentres.map((centre) => (
+              <article key={centre.id} className="rounded-xl border border-border-warm p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-semibold text-ink">{centre.name}</h3>
+                  <Badge tone="amber">DEMO</Badge>
+                </div>
+                <p className="mt-1 text-sm text-ink-subtle">{centre.district} · {centre.address}</p>
+                <p className="mt-2 text-sm text-ink">Capacity: {centre.capacityUsed} / {centre.capacityMax}</p>
+                <p className="text-sm text-ink-subtle">Hours: {centre.operatingHours}</p>
+                <p className="text-sm text-ink-subtle">Centre lead: {centre.leadName}</p>
+                <p className="mt-1 text-xs text-ink-subtle">Status: {centre.status === 'near_capacity' ? 'Near capacity' : 'Open'}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      </div>
     )
   }
 

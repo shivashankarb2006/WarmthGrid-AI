@@ -12,11 +12,13 @@ import { CheckCircle2, KeyRound, Mail, RefreshCw, ShieldCheck, Smartphone, UserC
 import { Link, useNavigate } from 'react-router-dom'
 import amplifyOutputs from '../../amplify_outputs.json'
 import { useAuth } from '../app/useAuth'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { isLocalDemoMode } from '../app/demoMode'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card, CardHeader } from '../components/ui/Card'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import {
   getMyProfile,
@@ -67,11 +69,13 @@ function formatSessionTimestamp(value?: number) {
 
 export function AccountPage() {
   const { user, signOutUser, refreshSession } = useAuth()
+  const { isDemoDataMode, dataSourceVersion, setDataSourceMode } = useWarmthGrid()
   const navigate = useNavigate()
   const demo = isLocalDemoMode()
+  const pausedForDemo = demo || isDemoDataMode
 
   const [profile, setProfile] = useState<BackendProfile | null>(null)
-  const [profileLoading, setProfileLoading] = useState(Boolean(user) && !demo)
+  const [profileLoading, setProfileLoading] = useState(Boolean(user) && !pausedForDemo)
   const [profileError, setProfileError] = useState<string | null>(null)
 
   const [firstName, setFirstName] = useState('')
@@ -121,7 +125,7 @@ export function AccountPage() {
   const userId = user?.id
   const userNameFallback = user?.name
   const loadAccountData = useCallback(async () => {
-    if (!userId || demo) return
+    if (!userId || pausedForDemo) return
     setProfileLoading(true)
     setProfileError(null)
 
@@ -191,7 +195,7 @@ export function AccountPage() {
       })
       setProfileLoading(false)
     }
-  }, [userId, userNameFallback, demo, poolMfa.mode])
+  }, [userId, userNameFallback, pausedForDemo, poolMfa.mode])
 
   useEffect(() => {
     let active = true
@@ -201,7 +205,7 @@ export function AccountPage() {
     return () => {
       active = false
     }
-  }, [loadAccountData])
+  }, [loadAccountData, dataSourceVersion])
 
   const handleSaveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -613,6 +617,23 @@ export function AccountPage() {
             Sign in to view your profile
           </Link>
         </section>
+      </div>
+    )
+  }
+
+  if (pausedForDemo && user) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="My Profile"
+          description="Identity, contact settings, and security controls for your WarmthGrid AI account."
+          badgeLabel="DEMO · Live Action Paused"
+          badgeTone="amber"
+        />
+        <DemoModePausedCard
+          featureName="My Profile & Security Settings"
+          onSwitchToLive={() => setDataSourceMode('live')}
+        />
       </div>
     )
   }

@@ -1,6 +1,7 @@
-import { CheckCircle2, Info, MapPin, RefreshCw, Scale, Sparkles } from 'lucide-react'
+import { CheckCircle2, Info, MapPin, RefreshCw, RotateCcw, Scale, Sparkles, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../app/useAuth'
+import { useWarmthGrid } from '../../app/useWarmthGrid'
 import { ITEM_CATEGORIES } from '../../data/categories'
 import {
   getAllocationRecommendations,
@@ -20,15 +21,51 @@ import { EmptyState } from '../ui/EmptyState'
 import { LoadingSkeleton } from '../ui/LoadingSkeleton'
 import { ProgressBar } from '../ui/ProgressBar'
 
-type Recommendation = NonNullable<Awaited<ReturnType<typeof getAllocationRecommendations>>[number]>
+type LiveRecommendation = NonNullable<Awaited<ReturnType<typeof getAllocationRecommendations>>[number]>
 type DonationRows = Awaited<ReturnType<typeof listAllOperationalDonations>>
+
+interface DisplayRecommendation {
+  id: string
+  requestId: string
+  shelterId: string
+  donationId: string
+  centreId: string
+  category: string
+  recommendedUnits: number
+  distanceKm: number
+  priorityScore: number
+  urgencyWeight: number
+  proximityScore: number
+  inventoryFit: number
+  weatherExposure: number
+  rationale: string
+  status: string
+  isDemo?: boolean
+}
 
 export function OperationalAllocationPanel() {
   const { user } = useAuth()
-  const isAdmin = user?.groups.includes('Admins') ?? false
+  const {
+    isDemoDataMode,
+    isDevAuthBypassDemo,
+    dataSourceVersion,
+    demoDataLoaded,
+    recommendations: demoRecs,
+    allocations: demoAllocations,
+    donations: demoDonations,
+    requests: demoRequests,
+    shelters: demoShelters,
+    centres: demoCentres,
+    approveRecommendation,
+    dismissRecommendation,
+    restoreDismissedRecommendations,
+    resetDemoState,
+  } = useWarmthGrid()
+
+  const isAdmin = (user?.groups.includes('Admins') ?? false) || (isDevAuthBypassDemo && !user)
   const roleKey = user?.groups.slice().sort().join(',') ?? ''
   const requestSequence = useRef(0)
-  const [recommendations, setRecommendations] = useState<Recommendation[]>([])
+  const [recommendations, setRecommendations] = useState<LiveRecommendation[]>([])
   const [allocations, setAllocations] = useState<Awaited<ReturnType<typeof listAuthorizedAllocations>>>([])
   const [inventory, setInventory] = useState<DonationRows>([])
   const [requests, setRequests] = useState<Awaited<ReturnType<typeof listAuthorizedShelterRequests>>>([])
@@ -43,6 +80,17 @@ export function OperationalAllocationPanel() {
 
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current
+    if (isDemoDataMode) {
+      setLoading(false)
+      setError(null)
+      setRecommendations([])
+      setAllocations([])
+      setInventory([])
+      setRequests([])
+      setShelters([])
+      setCentres([])
+      return
+    }
     setLoading(true)
     setError(null)
     setRecommendations([])
@@ -61,7 +109,7 @@ export function OperationalAllocationPanel() {
         listAuthorizedAllocations(),
       ])
       if (sequence !== requestSequence.current) return
-      setRecommendations(recommendationRows.filter((item): item is Recommendation => Boolean(item)))
+      setRecommendations(recommendationRows.filter((item): item is LiveRecommendation => Boolean(item)))
       setInventory(donationPage.filter((item): item is NonNullable<typeof item> => Boolean(item)))
       setRequests(requestRows.filter((item): item is NonNullable<typeof item> => Boolean(item)))
       setShelters(shelterRows.filter((item): item is NonNullable<typeof item> => Boolean(item)))
@@ -73,20 +121,71 @@ export function OperationalAllocationPanel() {
     } finally {
       if (sequence === requestSequence.current) setLoading(false)
     }
-  }, [])
+  }, [isDemoDataMode])
 
   useEffect(() => {
-    // Starts asynchronous AWS reads; state updates resolve after completion.
+    // Starts asynchronous AWS reads in Live AWS Mode only.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh()
     return () => { requestSequence.current += 1 }
-  }, [refresh, roleKey, user?.id])
+  }, [refresh, roleKey, user?.id, isDemoDataMode, dataSourceVersion])
 
-  const stage = async (recommendation: Recommendation) => {
+  const activeRecommendations = useMemo<DisplayRecommendation[]>(() => {
+    if (isDemoDataMode) {
+      return demoRecs.map((rec) => ({
+        id: rec.id,
+        requestId: rec.requestId,
+        shelterId: rec.shelterId,
+        donationId: rec.batchId,
+        centreId: rec.centreId,
+        category: rec.category,
+        recommendedUnits: rec.recommendedUnits,
+        distanceKm: rec.distanceKm,
+        priorityScore: rec.priorityScore,
+        urgencyWeight: rec.scoreBreakdown.urgencyWeight,
+        proximityScore: rec.scoreBreakdown.proximityScore,
+        inventoryFit: rec.scoreBreakdown.inventoryFit,
+        weatherExposure: rec.scoreBreakdown.weatherExposure,
+        rationale: rec.rationale,
+        status: rec.status,
+        isDemo: true,
+      }))
+    }
+    return recommendations
+  }, [isDemoDataMode, demoRecs, recommendations])
+
+  const activeInventory = useMemo(
+    () =>
+      isDemoDataMode
+        ? demoDonations.filter(
+            (d) =>
+              d.quantityAvailable > 0 &&
+              (!d.status || d.status === 'available' || d.status === 'allocated'),
+          )
+        : inventory,
+    [isDemoDataMode, demoDonations, inventory],
+  )
+  const activeRequests = isDemoDataMode ? demoRequests : requests
+  const activeShelters = isDemoDataMode ? demoShelters : shelters
+  const activeCentres = isDemoDataMode ? demoCentres : centres
+  const activeAllocations = isDemoDataMode ? demoAllocations : allocations
+  const effectiveLoading = isDemoDataMode ? !demoDataLoaded : loading
+  const effectiveError = isDemoDataMode ? null : error
+
+  const hasDismissedDemoRecs =
+    isDemoDataMode && activeRecommendations.some((rec) => rec.status === 'dismissed')
+
+  const stage = async (recommendation: DisplayRecommendation) => {
     setBusyId(recommendation.id)
     setNotice(null)
     setActionError(null)
     try {
+      if (isDemoDataMode) {
+        const outcome = approveRecommendation(recommendation.id)
+        if (!outcome.ok) setActionError(outcome.message)
+        else setNotice(outcome.message)
+        return
+      }
       const result = await stageOperationalAllocation({
         requestId: recommendation.requestId,
         donationId: recommendation.donationId,
@@ -101,51 +200,77 @@ export function OperationalAllocationPanel() {
     }
   }
 
-  const shelterMap = useMemo(() => new Map(shelters.map((item) => [item.id, item])), [shelters])
-  const centreMap = useMemo(() => new Map(centres.map((item) => [item.id, item])), [centres])
-  const donationMap = useMemo(() => new Map(inventory.map((item) => [item.id, item])), [inventory])
-  const requestMap = useMemo(() => new Map(requests.map((item) => [item.id, item])), [requests])
+  const shelterMap = useMemo(() => new Map(activeShelters.map((item) => [item.id, item])), [activeShelters])
+  const centreMap = useMemo(() => new Map(activeCentres.map((item) => [item.id, item])), [activeCentres])
+  const donationMap = useMemo(() => new Map(activeInventory.map((item) => [item.id, item])), [activeInventory])
+  const requestMap = useMemo(() => new Map(activeRequests.map((item) => [item.id, item])), [activeRequests])
 
   const unmatchedRequests = useMemo(
     () =>
-      requests.filter((req) => {
+      activeRequests.filter((req) => {
         if (req.urgency === 'fulfilled' || req.quantityFulfilled >= req.quantityRequested) return false
-        return !recommendations.some((rec) => rec.requestId === req.id && rec.status === 'suggested')
+        return !activeRecommendations.some((rec) => rec.requestId === req.id && rec.status === 'suggested')
       }),
-    [requests, recommendations],
+    [activeRequests, activeRecommendations],
   )
 
   const supplyVsDemand = useMemo(
     () =>
       ITEM_CATEGORIES.map((category) => {
-        const available = inventory
+        const available = activeInventory
           .filter((d) => d.category === category)
           .reduce((sum, d) => sum + d.quantityAvailable, 0)
-        const demand = requests
+        const demand = activeRequests
           .filter((r) => r.category === category && r.urgency !== 'fulfilled')
           .reduce((sum, r) => sum + Math.max(0, r.quantityRequested - r.quantityFulfilled), 0)
         return { category, available, demand, surplus: available - demand }
       }),
-    [inventory, requests],
+    [activeInventory, activeRequests],
   )
 
   const selectedRecommendation = useMemo(() => {
-    if (recommendations.length === 0) return null
-    return recommendations.find((item) => item.id === selectedRecId) ?? recommendations[0]
-  }, [recommendations, selectedRecId])
+    if (activeRecommendations.length === 0) return null
+    return activeRecommendations.find((item) => item.id === selectedRecId) ?? activeRecommendations[0]
+  }, [activeRecommendations, selectedRecId])
 
   const hasSupplyOrDemand = supplyVsDemand.some((row) => row.available > 0 || row.demand > 0)
 
   return (
-    <div className="space-y-6" aria-label="AWS allocation recommendations">
+    <div
+      className="space-y-6"
+      aria-label={isDemoDataMode ? 'DEMO allocation recommendations' : 'AWS allocation recommendations'}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-ink-muted">
-          Deterministic rule-based pairings computed in AWS Lambda from authorized open requests and available inventory.
+          {isDemoDataMode
+            ? 'Deterministic rule-based pairings computed strictly in memory from isolated DEMO requests and stock.'
+            : 'Deterministic rule-based pairings computed in AWS Lambda from authorized open requests and available inventory.'}
         </p>
-        <Button variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Refresh Data
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasDismissedDemoRecs && isAdmin ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const outcome = restoreDismissedRecommendations()
+                if (outcome.ok) setNotice(outcome.message)
+                else setActionError(outcome.message)
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Restore Dismissed
+            </Button>
+          ) : null}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => (isDemoDataMode ? resetDemoState() : void refresh())}
+            disabled={effectiveLoading}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${effectiveLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            {isDemoDataMode ? 'Reset Demo Data' : 'Refresh Data'}
+          </Button>
+        </div>
       </div>
 
       {notice ? (
@@ -167,28 +292,32 @@ export function OperationalAllocationPanel() {
         </div>
       ) : null}
 
-      {error ? (
+      {effectiveError ? (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
           <p className="font-semibold">Unable to load allocation recommendations</p>
-          <p className="mt-1 text-xs">{error}</p>
+          <p className="mt-1 text-xs">{effectiveError}</p>
           <Button variant="outline" size="sm" className="mt-3" onClick={() => void refresh()}>
             Retry
           </Button>
         </div>
       ) : null}
 
-      {loading ? (
+      {effectiveLoading ? (
         <LoadingSkeleton variant="cards" rows={3} />
-      ) : !error ? (
+      ) : !effectiveError ? (
         <>
           <Card>
             <CardHeader
-              title="Inventory vs. Open Shelter Demand"
-              subtitle="Live balance computed from persisted AWS donations and shelter requests"
+              title={isDemoDataMode ? 'Inventory vs. Open Shelter Demand (DEMO)' : 'Inventory vs. Open Shelter Demand'}
+              subtitle={
+                isDemoDataMode
+                  ? 'Sample balance computed from isolated in-memory DEMO donations and requests'
+                  : 'Live balance computed from persisted AWS donations and shelter requests'
+              }
               action={
-                <Badge tone="teal">
+                <Badge tone={isDemoDataMode ? 'amber' : 'teal'}>
                   <Scale className="h-3 w-3" aria-hidden="true" />
-                  Balance Check
+                  {isDemoDataMode ? 'DEMO Balance Check' : 'Balance Check'}
                 </Badge>
               }
             />
@@ -225,7 +354,7 @@ export function OperationalAllocationPanel() {
             ) : (
               <div className="p-5">
                 <p role="status" className="text-sm text-ink-muted">
-                  No available donation inventory or open shelter requests exist in AWS yet.
+                  No available donation inventory or open shelter requests exist yet.
                 </p>
               </div>
             )}
@@ -235,24 +364,24 @@ export function OperationalAllocationPanel() {
             <div className="space-y-4 lg:col-span-7">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold text-ink">
-                  Allocation Recommendations ({recommendations.length})
+                  {isDemoDataMode ? 'Allocation Recommendations (DEMO)' : 'Allocation Recommendations'} ({activeRecommendations.length})
                 </h2>
-                {recommendations.length > 0 ? (
+                {activeRecommendations.length > 0 ? (
                   <span className="text-xs text-ink-subtle">
                     Click a card to inspect score weights
                   </span>
                 ) : null}
               </div>
 
-              {recommendations.length === 0 ? (
+              {activeRecommendations.length === 0 ? (
                 <EmptyState
                   icon={<Sparkles className="h-6 w-6" />}
                   title="No allocation pairings available"
-                  description="Recommendations are generated once matching open shelter requests and available donation batches exist in AWS."
+                  description="Recommendations are generated once matching open shelter requests and available donation batches exist."
                 />
               ) : (
                 <ul className="space-y-3">
-                  {recommendations.map((item) => {
+                  {activeRecommendations.map((item) => {
                     const donation = donationMap.get(item.donationId)
                     const request = requestMap.get(item.requestId)
                     const centre = centreMap.get(item.centreId)
@@ -281,6 +410,7 @@ export function OperationalAllocationPanel() {
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div>
                                 <div className="flex flex-wrap items-center gap-2">
+                                  {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
                                   <Badge tone="teal">{item.category}</Badge>
                                   <Badge tone="amber">Priority Score {item.priorityScore}/100</Badge>
                                   {shortfall > 0 ? (
@@ -327,18 +457,39 @@ export function OperationalAllocationPanel() {
                               {centre?.district ?? 'Centre'} to {shelter?.district ?? 'Shelter'}
                             </span>
                             {isAdmin && item.status === 'suggested' ? (
-                              <Button
-                                size="sm"
-                                disabled={
-                                  busyId !== null ||
-                                  !donation ||
-                                  item.recommendedUnits > donation.quantityAvailable
-                                }
-                                onClick={() => void stage(item)}
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                {busyId === item.id ? 'Staging…' : 'Stage Allocation'}
-                              </Button>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {isDemoDataMode ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={busyId !== null}
+                                    onClick={() => {
+                                      const outcome = dismissRecommendation(item.id)
+                                      if (outcome.ok) setNotice(outcome.message)
+                                      else setActionError(outcome.message)
+                                    }}
+                                  >
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Dismiss
+                                  </Button>
+                                ) : null}
+                                <Button
+                                  size="sm"
+                                  disabled={
+                                    busyId !== null ||
+                                    !donation ||
+                                    item.recommendedUnits > donation.quantityAvailable
+                                  }
+                                  onClick={() => void stage(item)}
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  {busyId === item.id
+                                    ? 'Staging…'
+                                    : isDemoDataMode
+                                      ? 'Stage Allocation (DEMO)'
+                                      : 'Stage Allocation'}
+                                </Button>
+                              </div>
                             ) : isAdmin ? (
                               <span className="text-xs text-ink-subtle">
                                 Status: {item.status}
@@ -361,8 +512,12 @@ export function OperationalAllocationPanel() {
               <Card className="sticky top-24">
                 <CardHeader
                   title="Explainability Panel"
-                  subtitle="Deterministic score breakdown from AWS Lambda"
-                  action={<Badge tone="neutral">Rule-Based Engine</Badge>}
+                  subtitle={
+                    isDemoDataMode
+                      ? 'Deterministic score breakdown (DEMO local preview)'
+                      : 'Deterministic score breakdown from AWS Lambda'
+                  }
+                  action={<Badge tone={isDemoDataMode ? 'amber' : 'neutral'}>{isDemoDataMode ? 'DEMO Rules' : 'Rule-Based Engine'}</Badge>}
                 />
                 {selectedRecommendation ? (
                   <div className="space-y-5 p-5">
@@ -370,9 +525,9 @@ export function OperationalAllocationPanel() {
                       <div className="flex items-start gap-2">
                         <Info className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" aria-hidden="true" />
                         <p>
-                          Scores are calculated using deterministic backend rules
-                          (urgency, proximity, inventory coverage fit, and
-                          overnight temperature exposure), not ML forecasting.
+                          Scores are calculated using deterministic rules (urgency,
+                          proximity, inventory coverage fit, and overnight
+                          temperature exposure), not ML forecasting.
                         </p>
                       </div>
                     </div>
@@ -426,7 +581,7 @@ export function OperationalAllocationPanel() {
                   </div>
                 ) : (
                   <div className="p-6 text-center text-sm text-ink-muted">
-                    Select an AWS recommendation to inspect its scoring breakdown and rationale.
+                    Select a recommendation to inspect its scoring breakdown and rationale.
                   </div>
                 )}
               </Card>
@@ -437,7 +592,7 @@ export function OperationalAllocationPanel() {
             <Card>
               <CardHeader
                 title={`Insufficient Stock / Unmatched Requests (${unmatchedRequests.length})`}
-                subtitle="Open shelter needs with zero matching available stock in AWS right now"
+                subtitle="Open shelter needs with zero matching available stock right now"
               />
               <ul className="divide-y divide-border-warm px-5 pb-4">
                 {unmatchedRequests.map((req) => {
@@ -463,13 +618,17 @@ export function OperationalAllocationPanel() {
 
           <Card>
             <CardHeader
-              title={`Staged Allocation History (${allocations.length})`}
-              subtitle="Persisted allocation records created atomically in Amazon DynamoDB"
+              title={`Staged Allocation History (${activeAllocations.length})`}
+              subtitle={
+                isDemoDataMode
+                  ? 'Isolated DEMO staged allocations (in-memory only — not persisted to DynamoDB)'
+                  : 'Persisted allocation records created atomically in Amazon DynamoDB'
+              }
             />
-            {allocations.length === 0 ? (
+            {activeAllocations.length === 0 ? (
               <div className="p-5">
                 <p className="text-sm text-ink-muted">
-                  No allocations have been staged in AWS yet. Once an Admin stages a recommendation above, its delivery link and score breakdown appear here.
+                  No allocations have been staged yet. Once an Admin stages a recommendation above, its delivery link and score breakdown appear here.
                 </p>
               </div>
             ) : (
@@ -485,9 +644,14 @@ export function OperationalAllocationPanel() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-warm/80">
-                    {allocations.map((alloc) => (
+                    {activeAllocations.map((alloc) => (
                       <tr key={alloc.id}>
-                        <td className="px-4 py-3 font-medium text-ink">{alloc.category}</td>
+                        <td className="px-4 py-3 font-medium text-ink">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{alloc.category}</span>
+                            {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+                          </div>
+                        </td>
                         <td className="px-4 py-3 text-xs text-ink-muted">
                           {centreMap.get(alloc.centreId)?.name ?? alloc.centreId} →{' '}
                           {shelterMap.get(alloc.shelterId)?.name ?? alloc.shelterId}

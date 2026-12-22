@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { MessageSquare, Plus, RefreshCw, Send } from 'lucide-react'
+import { useWarmthGrid } from '../app/useWarmthGrid'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge, type BadgeTone } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card, CardHeader } from '../components/ui/Card'
+import { DemoModePausedCard } from '../components/ui/DemoNoticeBanner'
 import { EmptyState } from '../components/ui/EmptyState'
 import { LoadingSkeleton } from '../components/ui/LoadingSkeleton'
 import { Modal } from '../components/ui/Modal'
@@ -52,6 +54,7 @@ function statusTone(status: string): BadgeTone {
 }
 
 export function SupportPage() {
+  const { isDemoDataMode, dataSourceVersion, setDataSourceMode } = useWarmthGrid()
   const [tickets, setTickets] = useState<TicketSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -74,6 +77,15 @@ export function SupportPage() {
   const [creating, setCreating] = useState(false)
 
   const loadTickets = useCallback(async () => {
+    if (isDemoDataMode) {
+      setTickets([])
+      setSelectedId(null)
+      setSelectedTicket(null)
+      setMessages([])
+      setError(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -96,9 +108,10 @@ export function SupportPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [isDemoDataMode])
 
   const loadThread = useCallback(async (ticketId: string) => {
+    if (isDemoDataMode) return
     setThreadLoading(true)
     setThreadError(null)
     try {
@@ -127,7 +140,7 @@ export function SupportPage() {
     } finally {
       setThreadLoading(false)
     }
-  }, [])
+  }, [isDemoDataMode])
 
   useEffect(() => {
     let active = true
@@ -137,12 +150,13 @@ export function SupportPage() {
     return () => {
       active = false
     }
-  }, [loadTickets])
+  }, [loadTickets, dataSourceVersion])
 
   useEffect(() => {
     let active = true
     void Promise.resolve().then(() => {
       if (!active) return
+      if (isDemoDataMode) return
       if (selectedId) {
         return loadThread(selectedId)
       }
@@ -152,7 +166,7 @@ export function SupportPage() {
     return () => {
       active = false
     }
-  }, [selectedId, loadThread])
+  }, [selectedId, loadThread, isDemoDataMode])
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -216,6 +230,23 @@ export function SupportPage() {
     } finally {
       setReplyBusy(false)
     }
+  }
+
+  if (isDemoDataMode) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Support & Messages"
+          description="Contact WarmthGrid AI administrators directly inside the app."
+          badgeLabel="DEMO · Live Action Paused"
+          badgeTone="amber"
+        />
+        <DemoModePausedCard
+          featureName="Support & Messages"
+          onSwitchToLive={() => setDataSourceMode('live')}
+        />
+      </div>
+    )
   }
 
   return (

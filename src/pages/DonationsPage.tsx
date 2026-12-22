@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useWarmthGrid } from '../app/useWarmthGrid'
-import { isLocalDemoMode } from '../app/demoMode'
 import { OperationalDonationInventory } from '../components/donations/OperationalDonationInventory'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Badge } from '../components/ui/Badge'
@@ -58,12 +57,16 @@ export function DonationsPage() {
   const {
     centres,
     addDonation,
+    isDemoDataMode,
+    demoDataLoaded,
     operationalCentres,
     operationalCentresLoading,
     operationalCentresError,
   } = useWarmthGrid()
-  const demoMode = isLocalDemoMode()
+  const demoMode = isDemoDataMode
   const availableCentres = demoMode ? centres : operationalCentres
+  const centresLoading = demoMode ? !demoDataLoaded : operationalCentresLoading
+  const centresError = demoMode ? null : operationalCentresError
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [reviewStep, setReviewStep] = useState(false)
@@ -88,7 +91,7 @@ export function DonationsPage() {
   useEffect(() => {
     if (
       activeTabParam !== 'register' ||
-      operationalCentresLoading ||
+      centresLoading ||
       availableCentres.length === 0
     ) {
       return
@@ -102,7 +105,7 @@ export function DonationsPage() {
     return () => {
       active = false
     }
-  }, [activeTabParam, operationalCentresLoading, availableCentres.length])
+  }, [activeTabParam, centresLoading, availableCentres.length])
 
   const selectedOperationalCentreId = operationalCentres.some(
     (centre) => centre.id === centreId,
@@ -195,22 +198,32 @@ export function DonationsPage() {
 
     try {
       if (demoMode) {
-        addDonation({
+        const outcome = addDonation({
           donorName: donorName.trim(),
           donorType,
           category,
           itemLabel: itemLabel.trim(),
           quantity: valid.value,
+          unit,
           condition,
           sizeSummary: sizeSummary.trim(),
           centreId: targetCentreId,
+          dropoffDetails: dropoffDetails.trim() || undefined,
           notes: notes.trim() || undefined,
         })
+        if (!outcome.ok) {
+          setFormError(outcome.message)
+          return
+        }
         setSuccessNotice(
-          `Demo only: added ${valid.value} ${category} units to local sample data. Nothing was sent to AWS.`,
+          outcome.message ||
+            `Demo only: added ${valid.value} ${category} units to local sample data. Nothing was sent to AWS.`,
         )
         resetForm()
         setIsModalOpen(false)
+        if (activeTabParam === 'register') {
+          setSearchParams({}, { replace: true })
+        }
         return
       }
       const result = await registerOperationalDonation({
@@ -255,13 +268,17 @@ export function DonationsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Donations & Collection Centres"
-        description="Register winter donations against verified AWS collection centres and inspect authorized donation inventory, history, and status."
-        badgeLabel="AWS Live Data"
-        badgeTone="forest"
+        description={
+          demoMode
+            ? 'Inspect isolated DEMO collection centres and donation batches. New entries stay strictly in browser memory.'
+            : 'Register winter donations against verified AWS collection centres and inspect authorized donation inventory, history, and status.'
+        }
+        badgeLabel={demoMode ? 'DEMO · Sample Data' : 'AWS Live Data'}
+        badgeTone={demoMode ? 'amber' : 'forest'}
         actions={
           <Button
             variant="primary"
-            disabled={(!demoMode && operationalCentresLoading) || availableCentres.length === 0}
+            disabled={centresLoading || availableCentres.length === 0}
             onClick={() => {
               setFormError(null)
               setSuccessNotice(null)
@@ -312,9 +329,9 @@ export function DonationsPage() {
         })}
       </div>
 
-      {!operationalCentresLoading &&
-      !operationalCentresError &&
-      operationalCentres.length === 0 ? (
+      {!centresLoading &&
+      !centresError &&
+      availableCentres.length === 0 ? (
         <div
           role="status"
           className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950"
@@ -340,14 +357,20 @@ export function DonationsPage() {
       ) : null}
 
       {activeMode === 'overview' ? (
-        <section aria-label="Operational collection centres" className="space-y-3">
-          <h2 className="text-base font-semibold text-ink">
-            Registered Collection Centres
-          </h2>
+        <section
+          aria-label={demoMode ? 'DEMO collection centres' : 'Operational collection centres'}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold text-ink">
+              {demoMode ? 'Sample Collection Centres' : 'Registered Collection Centres'}
+            </h2>
+            {demoMode ? <Badge tone="amber">DEMO</Badge> : null}
+          </div>
 
-          {operationalCentresLoading ? (
+          {centresLoading ? (
             <LoadingSkeleton variant="cards" rows={2} />
-          ) : operationalCentresError ? (
+          ) : centresError ? (
             <div
               role="alert"
               className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
@@ -355,7 +378,7 @@ export function DonationsPage() {
               <p className="font-semibold">
                 Could not load operational collection centres
               </p>
-              <p className="mt-1 text-xs">{operationalCentresError}</p>
+              <p className="mt-1 text-xs">{centresError}</p>
               <Button
                 variant="outline"
                 size="sm"
@@ -367,7 +390,7 @@ export function DonationsPage() {
                 Retry
               </Button>
             </div>
-          ) : operationalCentres.length === 0 ? (
+          ) : availableCentres.length === 0 ? (
             <EmptyState
               icon={<Building2 className="h-6 w-6" />}
               title="No collection centres configured yet"
@@ -375,7 +398,7 @@ export function DonationsPage() {
             />
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {operationalCentres.map((centre) => (
+              {availableCentres.map((centre) => (
                 <div
                   key={centre.id}
                   className="rounded-2xl border border-border-warm bg-surface p-4 shadow-[var(--shadow-card)]"
@@ -384,11 +407,14 @@ export function DonationsPage() {
                     <span className="text-sm font-semibold text-ink">
                       {centre.name}
                     </span>
-                    <Badge
-                      tone={centre.status === 'near_capacity' ? 'amber' : 'forest'}
-                    >
-                      {centre.status === 'near_capacity' ? 'Near Cap' : 'Open'}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {demoMode ? <Badge tone="amber">DEMO</Badge> : null}
+                      <Badge
+                        tone={centre.status === 'near_capacity' ? 'amber' : 'forest'}
+                      >
+                        {centre.status === 'near_capacity' ? 'Near Cap' : 'Open'}
+                      </Badge>
+                    </div>
                   </div>
                   <div className="mt-2 space-y-1 text-xs text-ink-muted">
                     <p className="flex items-center gap-1.5">
@@ -436,11 +462,21 @@ export function DonationsPage() {
             }
           }
         }}
-        title={reviewStep ? 'Review Your Donation' : 'Register Winter Donation'}
-        subtitle={
+        title={
           reviewStep
-            ? 'Confirm the details below before submitting to WarmthGrid AI.'
-            : 'Submit a verified winter donation to the WarmthGrid AWS backend.'
+            ? demoMode
+              ? 'Review DEMO Donation'
+              : 'Review Your Donation'
+            : demoMode
+              ? 'Register DEMO Winter Donation'
+              : 'Register Winter Donation'
+        }
+        subtitle={
+          demoMode
+            ? 'DEMO Mode: stored strictly in browser memory. Nothing is sent to AWS.'
+            : reviewStep
+              ? 'Confirm the details below before submitting to WarmthGrid AI.'
+              : 'Submit a verified winter donation to the WarmthGrid AWS backend.'
         }
       >
         <form noValidate onSubmit={handleSubmit} className="space-y-4">
@@ -562,7 +598,7 @@ export function DonationsPage() {
                   Collection Centre *
                   <select
                     required
-                    value={selectedOperationalCentreId}
+                    value={targetCentreId}
                     onChange={(event) => setCentreId(event.target.value)}
                     disabled={availableCentres.length === 0}
                     className="mt-1.5 h-10 w-full rounded-xl border border-border-warm bg-canvas px-3 text-sm text-ink focus:border-forest-600 focus:outline-none disabled:opacity-60"

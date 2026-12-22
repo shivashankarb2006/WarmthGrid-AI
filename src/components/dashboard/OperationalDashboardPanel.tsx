@@ -9,9 +9,10 @@ import {
   Truck,
   Users,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../app/useAuth'
+import { useWarmthGrid } from '../../app/useWarmthGrid'
 import { ITEM_CATEGORIES } from '../../data/categories'
 import {
   listAllOperationalDonations,
@@ -25,6 +26,7 @@ import {
 } from '../../lib/api'
 import { toUserFacingError } from '../../lib/apiErrors'
 import type { UrgencyLevel } from '../../types/domain'
+import { scopeDemoStateForActor } from '../../utils/demoOperations'
 import { formatNumber, urgencyLabelMap, urgencyRank } from '../../utils/formatters'
 import { CategoryBarChart } from '../charts/CategoryBarChart'
 import { Badge } from '../ui/Badge'
@@ -58,6 +60,22 @@ const URGENCY_TONE: Record<UrgencyLevel, 'danger' | 'amber' | 'teal' | 'forest'>
 
 export function OperationalDashboardPanel() {
   const { user } = useAuth()
+  const {
+    isDemoDataMode,
+    isDevAuthBypassDemo,
+    dataSourceVersion,
+    demoDataLoaded,
+    centres: demoCentres,
+    donations: demoDonations,
+    shelters: demoShelters,
+    requests: demoRequests,
+    volunteers: demoVolunteers,
+    deliveries: demoDeliveries,
+    allocations: demoAllocations,
+    activities: demoActivities,
+    resetDemoState,
+  } = useWarmthGrid()
+
   const [metrics, setMetrics] = useState<MetricCardData[]>([])
   const [unavailableLabels, setUnavailableLabels] = useState<string[]>([])
   const [categoryBars, setCategoryBars] = useState<
@@ -84,15 +102,192 @@ export function OperationalDashboardPanel() {
   const [errors, setErrors] = useState<string[]>([])
   const requestSequence = useRef(0)
 
-  const groups = user?.groups ?? []
-  const isAdmin = groups.includes('Admins')
+  const groups = useMemo(() => user?.groups ?? [], [user])
+  const isAdmin = groups.includes('Admins') || (isDevAuthBypassDemo && !user)
   const isCoordinator = groups.includes('ShelterCoordinators')
   const isVolunteer = groups.includes('Volunteers')
   const isDonor = groups.includes('Donors')
   const operational = isAdmin || isCoordinator
 
+  const demoComputed = useMemo(() => {
+    if (!isDemoDataMode || !demoDataLoaded) return null
+    const scoped = scopeDemoStateForActor(
+      {
+        centres: demoCentres,
+        donations: demoDonations,
+        shelters: demoShelters,
+        requests: demoRequests,
+        volunteers: demoVolunteers,
+        deliveries: demoDeliveries,
+        allocations: demoAllocations,
+        activities: demoActivities,
+      },
+      { groups, isDevBypassPreview: isDevAuthBypassDemo && !user },
+    )
+
+    const output: MetricCardData[] = []
+    let bars: Array<{ label: string; value: number; tone: 'forest' | 'teal' | 'amber' }> = []
+    let urgent: Array<{
+      id: string
+      shelterName: string
+      category: string
+      quantityRequested: number
+      quantityFulfilled: number
+      urgency: UrgencyLevel
+      neededBy: string
+    }> = []
+
+    if (operational) {
+      const validDonations = scoped.operationalDonations.filter((item) => item.status !== 'cancelled')
+      output.push({
+        label: 'Donation Batches (DEMO)',
+        value: formatNumber(validDonations.length),
+        detail: `${scoped.centres.length} sample collection centres`,
+        tone: 'forest',
+        icon: HeartHandshake,
+      })
+      output.push({
+        label: 'Units Available (DEMO)',
+        value: formatNumber(validDonations.reduce((sum, item) => sum + item.quantityAvailable, 0)),
+        detail: 'Unallocated sample stock across centres',
+        tone: 'teal',
+        icon: PackageCheck,
+      })
+      bars = ITEM_CATEGORIES.map((category, idx) => ({
+        label: category,
+        value: validDonations
+          .filter((item) => item.category === category)
+          .reduce((sum, item) => sum + item.quantityAvailable, 0),
+        tone: idx % 3 === 0 ? 'forest' : idx % 3 === 1 ? 'teal' : 'amber',
+      }))
+
+      const shelterNameMap = new Map(scoped.shelters.map((item) => [item.id, item.name]))
+      output.push({
+        label: isAdmin ? 'Demo Shelters' : 'Assigned Shelters (DEMO)',
+        value: formatNumber(scoped.shelters.length),
+        detail: 'Isolated sample partner shelters',
+        tone: 'forest',
+        icon: Building2,
+      })
+
+      const openRequests = scoped.requests.filter(
+        (item) => item.urgency !== 'fulfilled' && item.quantityFulfilled < item.quantityRequested,
+      )
+      const criticalCount = openRequests.filter((item) => item.urgency === 'critical').length
+      output.push({
+        label: 'Open Requests (DEMO)',
+        value: formatNumber(openRequests.length),
+        detail: `${criticalCount} critical sample cold-weather needs`,
+        tone: 'amber',
+        icon: AlertCircle,
+      })
+      urgent = [...openRequests]
+        .sort((a, b) => urgencyRank(a.urgency) - urgencyRank(b.urgency))
+        .slice(0, 5)
+        .map((req) => ({
+          id: req.id,
+          shelterName: shelterNameMap.get(req.shelterId) ?? 'DEMO Shelter',
+          category: req.category,
+          quantityRequested: req.quantityRequested,
+          quantityFulfilled: req.quantityFulfilled,
+          urgency: req.urgency,
+          neededBy: req.neededBy,
+        }))
+
+      const approvedCount = scoped.allocations.filter((item) => item.status === 'approved').length
+      output.push({
+        label: 'Staged Allocations (DEMO)',
+        value: formatNumber(approvedCount),
+        detail: 'Simulated allocation pairings (local)',
+        tone: 'teal',
+        icon: PackageCheck,
+      })
+    }
+
+    if (isAdmin || isVolunteer) {
+      output.push({
+        label: isAdmin ? 'Demo Volunteers' : 'My Demo Volunteer Profile',
+        value: formatNumber(scoped.volunteers.length),
+        detail: `${scoped.volunteers.filter((item) => item.availability === 'available').length} available (simulated)`,
+        tone: 'teal',
+        icon: Users,
+      })
+    }
+
+    if (isAdmin || isVolunteer || isCoordinator) {
+      const pending = scoped.deliveries.filter((item) => item.status === 'pending').length
+      const assigned = scoped.deliveries.filter((item) => item.status === 'assigned').length
+      const completed = scoped.deliveries.filter((item) => item.status === 'completed').length
+      output.push({
+        label: 'Sample Deliveries (DEMO)',
+        value: formatNumber(scoped.deliveries.length),
+        detail: `${pending} pending · ${assigned} assigned · ${completed} simulated complete`,
+        tone: 'forest',
+        icon: Truck,
+      })
+    }
+
+    if (isDonor && !operational) {
+      const ownActive = scoped.ownDonations.filter((item) => item.status !== 'cancelled')
+      output.push({
+        label: 'My Sample Donations (DEMO)',
+        value: formatNumber(ownActive.length),
+        detail: `${scoped.centres.length} sample centres open`,
+        tone: 'forest',
+        icon: HeartHandshake,
+      })
+      output.push({
+        label: 'My Available Units (DEMO)',
+        value: formatNumber(ownActive.reduce((sum, item) => sum + item.quantityAvailable, 0)),
+        detail: 'Sample units available in memory',
+        tone: 'teal',
+        icon: PackageCheck,
+      })
+    }
+
+    return {
+      metrics: output,
+      categoryBars: bars,
+      urgentRequests: urgent,
+      activity: scoped.activities.slice(0, 8),
+    }
+  }, [
+    isDemoDataMode,
+    demoDataLoaded,
+    demoCentres,
+    demoDonations,
+    demoShelters,
+    demoRequests,
+    demoVolunteers,
+    demoDeliveries,
+    demoAllocations,
+    demoActivities,
+    groups,
+    isDevAuthBypassDemo,
+    user,
+    operational,
+    isAdmin,
+    isVolunteer,
+    isCoordinator,
+    isDonor,
+  ])
+
   const refresh = useCallback(async () => {
     const sequence = ++requestSequence.current
+    if (isDemoDataMode) {
+      setLoading(false)
+      setErrors([])
+      setUnavailableLabels([])
+      setMetrics([])
+      setCategoryBars([])
+      setUrgentRequests([])
+      setRequestsLoaded(false)
+      setDonationsLoaded(false)
+      setActivity([])
+      setActivityLoaded(false)
+      return
+    }
+
     setLoading(true)
     setErrors([])
     setUnavailableLabels([])
@@ -316,22 +511,32 @@ export function OperationalDashboardPanel() {
     } finally {
       if (sequence === requestSequence.current) setLoading(false)
     }
-  }, [isAdmin, isCoordinator, isDonor, isVolunteer, operational])
+  }, [isDemoDataMode, isAdmin, isCoordinator, isDonor, isVolunteer, operational])
 
   useEffect(() => {
-    // Starts authorized asynchronous AWS reads; state updates resolve after completion.
+    // Starts authorized asynchronous AWS reads only in Live AWS Mode.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh()
     return () => { requestSequence.current += 1 }
-  }, [refresh, user?.id])
+  }, [refresh, user?.id, isDemoDataMode, dataSourceVersion])
 
-  if (loading) {
+  const effectiveLoading = isDemoDataMode ? !demoDataLoaded : loading
+  const activeMetrics = isDemoDataMode ? (demoComputed?.metrics ?? []) : metrics
+  const activeCategoryBars = isDemoDataMode ? (demoComputed?.categoryBars ?? []) : categoryBars
+  const activeUrgentRequests = isDemoDataMode ? (demoComputed?.urgentRequests ?? []) : urgentRequests
+  const activeActivity = isDemoDataMode ? (demoComputed?.activity ?? []) : activity
+  const activeDonationsLoaded = isDemoDataMode ? demoDataLoaded : donationsLoaded
+  const activeRequestsLoaded = isDemoDataMode ? demoDataLoaded : requestsLoaded
+  const activeActivityLoaded = isDemoDataMode ? demoDataLoaded : activityLoaded
+  const activeErrors = isDemoDataMode ? [] : errors
+
+  if (effectiveLoading) {
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-end">
           <Button variant="outline" size="sm" disabled>
             <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            Loading AWS data…
+            {isDemoDataMode ? 'Loading DEMO sample data…' : 'Loading AWS data…'}
           </Button>
         </div>
         <LoadingSkeleton variant="cards" rows={3} />
@@ -340,22 +545,31 @@ export function OperationalDashboardPanel() {
   }
 
   return (
-    <div className="space-y-6" aria-label="Authorized AWS operational overview">
+    <div
+      className="space-y-6"
+      aria-label={isDemoDataMode ? 'DEMO sample operational overview' : 'Authorized AWS operational overview'}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-ink-muted">
-          Showing live records authorized for your Cognito role. Failed sources are reported as unavailable rather than zero.
+          {isDemoDataMode
+            ? 'Showing isolated DEMO sample records scoped to your role. Live AWS data is hidden.'
+            : 'Showing live records authorized for your Cognito role. Failed sources are reported as unavailable rather than zero.'}
         </p>
-        <Button variant="outline" size="sm" onClick={() => void refresh()}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => (isDemoDataMode ? resetDemoState() : void refresh())}
+        >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Refresh Data
+          {isDemoDataMode ? 'Reset Demo Data' : 'Refresh Data'}
         </Button>
       </div>
 
-      {errors.length > 0 ? (
+      {activeErrors.length > 0 ? (
         <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
           <p className="font-semibold">Some AWS data sources could not be loaded</p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-rose-800">
-            {errors.map((message) => (
+            {activeErrors.map((message) => (
               <li key={message}>{message}</li>
             ))}
           </ul>
@@ -367,9 +581,9 @@ export function OperationalDashboardPanel() {
         </div>
       ) : null}
 
-      {metrics.length > 0 ? (
+      {activeMetrics.length > 0 ? (
         <section aria-label="Key operational metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {metrics.map((metric) => {
+          {activeMetrics.map((metric) => {
             const Icon = metric.icon
             return (
               <StatCard
@@ -383,10 +597,14 @@ export function OperationalDashboardPanel() {
             )
           })}
         </section>
-      ) : errors.length === 0 ? (
+      ) : activeErrors.length === 0 ? (
         <EmptyState
           title="No operational metrics available"
-          description="Your account currently has no accessible operational records in AWS."
+          description={
+            isDemoDataMode
+              ? 'No DEMO sample metrics match your current role.'
+              : 'Your account currently has no accessible operational records in AWS.'
+          }
         />
       ) : null}
 
@@ -394,8 +612,12 @@ export function OperationalDashboardPanel() {
         <section className="grid gap-6 lg:grid-cols-12">
           <Card className="lg:col-span-6">
             <CardHeader
-              title="Available Stock by Category"
-              subtitle="Live AWS inventory totals across registered collection centres"
+              title={isDemoDataMode ? 'Available Stock by Category (DEMO)' : 'Available Stock by Category'}
+              subtitle={
+                isDemoDataMode
+                  ? 'Sample inventory totals computed from isolated DEMO batches'
+                  : 'Live AWS inventory totals across registered collection centres'
+              }
               action={
                 isAdmin ? (
                   <Link
@@ -409,12 +631,12 @@ export function OperationalDashboardPanel() {
               }
             />
             <div className="p-5">
-              {!donationsLoaded ? (
+              {!activeDonationsLoaded ? (
                 <p className="text-sm text-rose-800">
                   Inventory data is currently unavailable.
                 </p>
-              ) : categoryBars.length > 0 ? (
-                <CategoryBarChart items={categoryBars} />
+              ) : activeCategoryBars.length > 0 ? (
+                <CategoryBarChart items={activeCategoryBars} />
               ) : (
                 <EmptyState
                   icon={<PackageCheck className="h-5 w-5" />}
@@ -427,8 +649,12 @@ export function OperationalDashboardPanel() {
 
           <Card className="lg:col-span-6">
             <CardHeader
-              title="Urgent Shelter Requirements"
-              subtitle="Authorized open requests ordered by severity"
+              title={isDemoDataMode ? 'Urgent Shelter Requirements (DEMO)' : 'Urgent Shelter Requirements'}
+              subtitle={
+                isDemoDataMode
+                  ? 'Sample open requests ordered by severity'
+                  : 'Authorized open requests ordered by severity'
+              }
               action={
                 <Link
                   to="/shelters"
@@ -439,11 +665,11 @@ export function OperationalDashboardPanel() {
                 </Link>
               }
             />
-            {!requestsLoaded ? (
+            {!activeRequestsLoaded ? (
               <div className="p-5 text-sm text-rose-800">
                 Shelter request data is currently unavailable.
               </div>
-            ) : urgentRequests.length === 0 ? (
+            ) : activeUrgentRequests.length === 0 ? (
               <div className="p-5">
                 <EmptyState
                   icon={<Building2 className="h-5 w-5" />}
@@ -453,7 +679,7 @@ export function OperationalDashboardPanel() {
               </div>
             ) : (
               <div className="divide-y divide-border-warm/80">
-                {urgentRequests.map((req) => {
+                {activeUrgentRequests.map((req) => {
                   const remaining = Math.max(0, req.quantityRequested - req.quantityFulfilled)
                   return (
                     <div key={req.id} className="space-y-2.5 p-5">
@@ -461,12 +687,13 @@ export function OperationalDashboardPanel() {
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-ink">{req.shelterName}</span>
+                            {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
                             <Badge tone={URGENCY_TONE[req.urgency]} dot>
                               {urgencyLabelMap[req.urgency]}
                             </Badge>
                           </div>
                           <p className="mt-1 text-xs text-ink-muted">
-                            {req.category} · {remaining} units still needed · Due {req.neededBy}
+                            {req.category} · {remaining} units still needed · {req.neededBy}
                           </p>
                         </div>
                         {isAdmin ? (
@@ -483,7 +710,7 @@ export function OperationalDashboardPanel() {
                         value={req.quantityFulfilled}
                         max={req.quantityRequested}
                         tone={req.urgency === 'critical' ? 'amber' : 'teal'}
-                        label={`${req.quantityFulfilled} of ${req.quantityRequested} allocated`}
+                        label={`${req.quantityFulfilled} of ${req.quantityRequested} staged`}
                         showPercent
                       />
                     </div>
@@ -497,23 +724,27 @@ export function OperationalDashboardPanel() {
 
       <Card>
         <CardHeader
-          title="Recent Operational Activity"
-          subtitle="Latest sanitized entries from AWS ActivityLog"
+          title={isDemoDataMode ? 'Recent Sample Activity (DEMO)' : 'Recent Operational Activity'}
+          subtitle={
+            isDemoDataMode
+              ? 'Simulated local activity entries — no AWS events'
+              : 'Latest sanitized entries from AWS ActivityLog'
+          }
           action={<Activity className="h-4 w-4 text-ink-subtle" aria-hidden="true" />}
         />
-        {!activityLoaded ? (
+        {!activeActivityLoaded ? (
           <div className="p-5 text-sm text-rose-800">
             Activity feed is currently unavailable.
           </div>
-        ) : activity.length === 0 ? (
+        ) : activeActivity.length === 0 ? (
           <div className="p-5">
             <p role="status" className="text-sm text-ink-muted">
-              No operational activity has been logged in AWS yet.
+              No operational activity has been logged yet.
             </p>
           </div>
         ) : (
           <ul className="divide-y divide-border-warm/80">
-            {activity.map((item) => (
+            {activeActivity.map((item) => (
               <li key={item.id} className="flex items-start gap-3 p-4">
                 <div
                   className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
@@ -534,7 +765,10 @@ export function OperationalDashboardPanel() {
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-ink">{item.title}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-ink">{item.title}</p>
+                    {isDemoDataMode ? <Badge tone="amber">DEMO</Badge> : null}
+                  </div>
                   <p className="mt-0.5 text-xs text-ink-muted">{item.detail}</p>
                   <p className="mt-1 text-[11px] text-ink-subtle">{item.timestampLabel}</p>
                 </div>
